@@ -87,6 +87,22 @@ async fn run(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<(
                 dispatch_key(window, keystroke, cx).await?;
             }
         }
+        // `hold cmd` or `hold cmd-shift`, then `hold` (nothing) to let go.
+        "hold" => {
+            let modifiers = if rest.is_empty() {
+                Modifiers::default()
+            } else {
+                // "cmd-shift" parses as the modifiers of a keystroke "cmd-shift-a".
+                Keystroke::parse(&format!("{rest}-a"))
+                    .map_err(|error| error.to_string())?
+                    .modifiers
+            };
+            let target =
+                update(window, cx, |window, _| native_window(window))?.ok_or("no native window")?;
+            // SAFETY: as in `settle`.
+            unsafe { send_modifiers(target, modifiers) };
+            settle(window, cx).await?;
+        }
         "type" => {
             for character in rest.chars() {
                 dispatch_key(window, typed(character), cx).await?;
@@ -297,6 +313,42 @@ unsafe fn send_mouse(target: NativeWindow, event: MouseEvent, x: f64, y: f64) {
             MouseEvent::Drag => msg_send![target.view, mouseDragged: native],
             MouseEvent::Up => msg_send![target.view, mouseUp: native],
         };
+    }
+}
+
+/// Hands gpui's view a change of the held modifier keys, as AppKit sends it
+/// when one is pressed or released.
+unsafe fn send_modifiers(target: NativeWindow, modifiers: Modifiers) {
+    // NSEventModifierFlagShift, Control, Option, Command.
+    let flags = [
+        (modifiers.shift, 1usize << 17),
+        (modifiers.control, 1 << 18),
+        (modifiers.alt, 1 << 19),
+        (modifiers.platform, 1 << 20),
+    ]
+    .into_iter()
+    .filter(|(held, _)| *held)
+    .fold(0usize, |flags, (_, flag)| flags | flag);
+    unsafe {
+        let process: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
+        let timestamp: f64 = msg_send![process, systemUptime];
+        let nil: *mut Object = std::ptr::null_mut();
+        let empty: *mut Object = msg_send![class!(NSString), string];
+        // NSEventTypeFlagsChanged.
+        let native: *mut Object = msg_send![class!(NSEvent),
+            keyEventWithType: 12usize
+            location: NSPoint { x: 0., y: 0. }
+            modifierFlags: flags
+            timestamp: timestamp
+            windowNumber: target.number as isize
+            context: nil
+            characters: empty
+            charactersIgnoringModifiers: empty
+            isARepeat: false
+            keyCode: 55u16];
+        if !native.is_null() {
+            let _: () = msg_send![target.view, flagsChanged: native];
+        }
     }
 }
 

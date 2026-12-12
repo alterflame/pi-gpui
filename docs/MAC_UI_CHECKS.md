@@ -32,6 +32,7 @@ Write the commands, one per line, to a temporary file and rename it to `command`
 | Command | Effect |
 |---|---|
 | `key down space cmd-enter` | keystrokes, in gpui's notation |
+| `hold cmd` | modifier keys held from now on (`hold cmd-shift`); `hold` alone lets them go |
 | `type some text` | typed character by character |
 | `click 640 400` | press and release the left button |
 | `move 640 400` | move the pointer (hover) |
