@@ -882,11 +882,19 @@ impl HubView {
                 self.check_setup(key.clone(), cx);
             }
         }
+        // The providers are those of one agent directory: list them again
+        // when it changed, but leave a login in progress alone otherwise.
+        let providers_changed = !keys.contains(&self.providers_setup)
+            || launch_in(&old, &self.providers_setup) != launch_in(&new, &self.providers_setup);
         if !keys.contains(&self.providers_setup) {
             self.providers_setup = None;
         }
-        // The list of providers is that of one agent directory.
-        self.providers = None;
+        if providers_changed {
+            self.providers = None;
+            if self.settings_page.is_some() {
+                self.ensure_providers(cx);
+            }
+        }
 
         // A project runs differently when it moved to another setup or its
         // setup changed.
@@ -1103,6 +1111,10 @@ impl HubView {
                             );
                             this.set_installation(&key, InstallationState::Ready(installation), cx);
                             this.check_pi_updates(&key, cx);
+                            // Settings asked this pi for its providers too early.
+                            if this.providers_setup == key && this.providers.is_some() {
+                                this.refresh_providers(cx);
+                            }
                             // What was waiting for this pi to be known.
                             let waiting = this
                                 .pending_open

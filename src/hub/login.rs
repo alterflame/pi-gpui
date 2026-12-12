@@ -66,7 +66,7 @@ impl HubView {
         self.refresh_providers(cx);
     }
 
-    fn refresh_providers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_providers(&mut self, cx: &mut Context<Self>) {
         let InstallationState::Ready(installation) = self.installation_of(&self.providers_setup)
         else {
             if let Some(providers) = &mut self.providers {
