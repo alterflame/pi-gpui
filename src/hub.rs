@@ -2799,6 +2799,23 @@ impl HubView {
             (IconName::ChevronRight, IconName::Folder)
         };
 
+        let new_chat_button = |id: &'static str, cx: &mut Context<Self>| {
+            IconButton::new((id, index), IconName::Plus)
+                .size(ButtonSize::Compact)
+                .icon_size(IconSize::XSmall)
+                .tooltip(Tooltip::with_keys(t!("hub-new-session"), "⌘N"))
+                .on_click(cx.listener({
+                    let path = path.clone();
+                    move |this, _, _, cx| this.start_chat(&path, None, cx)
+                }))
+        };
+        // Holding ⌘ (Ctrl on Windows and Linux) shows the new-session button
+        // on every project, for one click without hovering each row first.
+        let status = if self.command_held {
+            Some(new_chat_button("new-chat-held", cx).into_any_element())
+        } else {
+            status
+        };
         let reloading = self.reloading.contains(&path);
         let menu_open = self
             .project_menu
@@ -2822,16 +2839,7 @@ impl HubView {
                         })),
                 )
             })
-            .child(
-                IconButton::new(("new-chat", index), IconName::Plus)
-                    .size(ButtonSize::Compact)
-                    .icon_size(IconSize::XSmall)
-                    .tooltip(Tooltip::with_keys(t!("hub-new-session"), "⌘N"))
-                    .on_click(cx.listener({
-                        let path = path.clone();
-                        move |this, _, _, cx| this.start_chat(&path, None, cx)
-                    })),
-            )
+            .child(new_chat_button("new-chat", cx))
             .child(
                 IconButton::new(("remove-workspace", index), IconName::Close)
                     .size(ButtonSize::Compact)
@@ -2867,7 +2875,10 @@ impl HubView {
             )
             .children(self.render_setup_tag(&path, cx))
             .when_some(status, |this, status| this.end_slot(status))
-            .end_hover_slot(row_actions)
+            // While ⌘ is held the row keeps only its new-session button, in
+            // the same place: hovering must not swap it for "remove" under
+            // the pointer.
+            .when(!self.command_held, |this| this.end_hover_slot(row_actions))
             // The path would cover the project's menu.
             .when(!menu_open, |this| {
                 this.tooltip(Tooltip::text(path.display().to_string()))
