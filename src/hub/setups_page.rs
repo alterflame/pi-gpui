@@ -373,14 +373,18 @@ impl HubView {
         for (index, setup) in setups.iter().enumerate() {
             let key = Some(setup.name.clone());
             let (text, color) = status(&key, setup.projects.len());
-            let field = |name: &'static str, width: f32, cx: &mut Context<Self>| {
+            // A field `width` wide, or as wide as there is room for.
+            let field = |name: &'static str, width: Option<f32>, cx: &mut Context<Self>| {
                 let setup_name = setup.name.clone();
                 let input = page
                     .setup_fields
                     .get(&field_key(&setup.name, name))
                     .cloned();
                 div()
-                    .w(px(width))
+                    .map(|this| match width {
+                        Some(width) => this.w(px(width)),
+                        None => this.w_full(),
+                    })
                     .rounded(px(6.))
                     .border_1()
                     .border_color(colors.border)
@@ -423,19 +427,16 @@ impl HubView {
                     .border_color(colors.border_variant)
                     .child(
                         h_flex()
-                            .flex_wrap()
                             .items_end()
                             .gap(px(8.))
-                            .child(labeled(t!("setups-field-name"), field("name", 130., cx)))
                             .child(labeled(
-                                t!("setups-field-agent-dir"),
-                                field("agent_dir", 200., cx),
+                                t!("setups-field-name"),
+                                field("name", Some(140.), cx),
                             ))
-                            .child(labeled(
-                                t!("setups-field-pi"),
-                                field("executable", 200., cx),
-                            ))
-                            .child(div().flex_1())
+                            .child(
+                                labeled(t!("setups-field-agent-dir"), field("agent_dir", None, cx))
+                                    .flex_1(),
+                            )
                             .child(
                                 IconButton::new(("remove-setup", index), IconName::Trash)
                                     .icon_size(IconSize::XSmall)
@@ -446,6 +447,10 @@ impl HubView {
                                     })),
                             ),
                     )
+                    .child(labeled(
+                        t!("setups-field-pi"),
+                        field("executable", None, cx),
+                    ))
                     .child(
                         h_flex()
                             .gap(px(12.))
