@@ -2833,6 +2833,7 @@ impl HubView {
                     .weight(FontWeight::MEDIUM)
                     .truncate(),
             )
+            .children(self.render_setup_tag(&path, cx))
             .when_some(status, |this, status| this.end_slot(status))
             .end_hover_slot(row_actions)
             .tooltip(Tooltip::text(path.display().to_string()))
@@ -2924,6 +2925,17 @@ impl HubView {
         let header = div()
             .id(workspace_id("workspace-drag"))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            // Right-click: which pi setup the project runs on.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let path = path.clone();
+                    move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_project_menu(path.clone(), event.position, cx);
+                    }
+                }),
+            )
             .child(header);
 
         let drop_target = cx.theme().colors.text_accent.opacity(0.12);

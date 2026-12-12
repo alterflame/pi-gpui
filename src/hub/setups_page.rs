@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, Pixels, Point, SharedString, anchored, deferred, div, px};
+use gpui::{
+    AnyElement, Context, ElementId, Pixels, Point, SharedString, anchored, deferred, div, px,
+};
 
 use super::{HubView, InstallationState, OpenSettings, SETTINGS_FIELD_CONTEXT};
 use crate::settings::{self, Settings};
@@ -35,6 +37,56 @@ impl HubView {
     /// The name of a setup as the interface shows it.
     pub(super) fn setup_label(key: &SetupKey) -> SharedString {
         key.clone().unwrap_or_else(|| t!("setups-default").into())
+    }
+
+    pub(super) fn open_project_menu(
+        &mut self,
+        project: PathBuf,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_menu = Some(ProjectMenu { project, position });
+        cx.notify();
+    }
+
+    /// After the name of a project that is not on the default setup: the
+    /// name of its setup. A click opens the project menu.
+    pub(super) fn render_setup_tag(
+        &self,
+        project: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let name = self.setup_key(project, cx)?;
+        let colors = cx.theme().colors.clone();
+        let project = project.to_path_buf();
+        Some(
+            div()
+                .id(ElementId::Name(
+                    format!("setup-tag:{}", project.display()).into(),
+                ))
+                .flex_none()
+                .h(px(16.))
+                .px(px(5.))
+                .flex()
+                .items_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.element_hover))
+                .child(
+                    Label::new(name)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted)
+                        .truncate(),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // The row under the tag would fold the project.
+                    cx.stop_propagation();
+                    this.open_project_menu(project.clone(), window.mouse_position(), cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     fn assign_setup(&mut self, project: &Path, key: SetupKey, cx: &mut Context<Self>) {
