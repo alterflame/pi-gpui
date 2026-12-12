@@ -2788,6 +2788,10 @@ impl HubView {
         };
 
         let reloading = self.reloading.contains(&path);
+        let menu_open = self
+            .project_menu
+            .as_ref()
+            .is_some_and(|menu| menu.project == path);
         let row_actions = h_flex()
             .gap(px(2.))
             // Reloading is per project: each one has its own pi.
@@ -2852,7 +2856,10 @@ impl HubView {
             .children(self.render_setup_tag(&path, cx))
             .when_some(status, |this, status| this.end_slot(status))
             .end_hover_slot(row_actions)
-            .tooltip(Tooltip::text(path.display().to_string()))
+            // The path would cover the project's menu.
+            .when(!menu_open, |this| {
+                this.tooltip(Tooltip::text(path.display().to_string()))
+            })
             .on_click(cx.listener({
                 let path = path.clone();
                 move |this, _, _, cx| this.toggle_workspace(&path, cx)
