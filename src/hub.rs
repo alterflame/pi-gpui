@@ -1920,6 +1920,9 @@ impl HubView {
                 cx.notify();
             }
             ChatEvent::Login { provider } => {
+                // The accounts of the agent folder this chat's pi uses.
+                let key = self.setup_key(chat.read(cx).workspace(), cx);
+                self.show_providers_of(key, cx);
                 // Needs the window: done in the next render.
                 self.pending_login = Some(provider.clone());
                 cx.notify();
