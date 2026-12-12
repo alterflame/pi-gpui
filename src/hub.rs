@@ -4,7 +4,7 @@
 //! Every opened session owns its own pi process. Switching between them never
 //! stops work; closing the app closes stdin of each process.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,7 @@ use crate::plugins::{
 };
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{self, BuiltinTheme, Settings, ThemeChoice, ThemeMode};
+use crate::setups::{self, PiSetup, SetupKey};
 use crate::text_input::TextInput;
 use crate::ui::AnimationTicker;
 use crate::ui::pi_gui_theme;
@@ -52,6 +53,7 @@ actions!(
         ToggleFiles,
         ToggleChanges,
         ReloadSessions,
+        ReloadAllSessions,
         SearchSessions,
         CloseSessionSearch,
         ToggleSearchCase,
@@ -62,6 +64,7 @@ actions!(
 
 mod login;
 mod search;
+mod setups_page;
 
 /// ⌘1…⌘9: the n-th open session tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -165,6 +168,29 @@ enum InstallationState {
     Failed(pi::CheckError),
 }
 
+/// What a setup's pi is until its first check has run.
+static CHECKING: InstallationState = InstallationState::Checking;
+
+/// What the app knows about the pi of one setup (see `setups.rs`).
+struct SetupState {
+    installation: InstallationState,
+    /// Available pi and extension updates (applied only on request).
+    updates: pi_updates::Updates,
+    _check_task: Task<()>,
+    _updates_task: Task<()>,
+}
+
+impl SetupState {
+    fn new() -> Self {
+        Self {
+            installation: InstallationState::Checking,
+            updates: pi_updates::Updates::default(),
+            _check_task: Task::ready(()),
+            _updates_task: Task::ready(()),
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum SessionsState {
     NotLoaded,
@@ -216,6 +242,8 @@ struct SettingsPage {
     code_font: Entity<TextInput>,
     /// Text and number fields of plugin settings, by settings.json key.
     plugin_fields: std::collections::HashMap<String, Entity<TextInput>>,
+    /// The fields of each setup, by setup name and field.
+    setup_fields: HashMap<String, Entity<TextInput>>,
     scroll: ScrollHandle,
 }
 
@@ -325,7 +353,11 @@ impl WorkspaceEntry {
 pub struct HubView {
     workspaces: Vec<WorkspaceEntry>,
     active_chat: Option<Entity<ChatView>>,
-    installation: InstallationState,
+    /// The pi of each setup; the default setup has the key `None`.
+    setups: HashMap<SetupKey, SetupState>,
+    /// The project that was used last. While no session is in view, the
+    /// footer and the main area show the pi of its setup.
+    last_project: Option<PathBuf>,
     /// Message bar above the main area; the color picks its style.
     notice: Option<(String, Color)>,
     /// Session whose lease check is in flight; its row shows a spinner.
@@ -370,6 +402,8 @@ pub struct HubView {
     files_panel: Entity<FilesPanel>,
     /// Right-click menu of a side panel.
     panel_menu: Option<PanelMenu>,
+    /// Right-click on a project: which setup it runs on.
+    project_menu: Option<setups_page::ProjectMenu>,
     /// A dock edge is being dragged.
     resizing_dock: Option<DockSide>,
     /// The chat the panels last followed; they catch up in the next render.
@@ -377,22 +411,22 @@ pub struct HubView {
     /// Tab order set by dragging; open sessions missing here go last.
     tab_order: Vec<gpui::EntityId>,
 
-    /// Available pi and extension updates (applied only on request).
-    pi_updates: pi_updates::Updates,
     update_popover: Option<UpdatePopover>,
     update_popover_closed_at: Option<std::time::Instant>,
     /// What `pi update` is doing right now.
     pi_updating: Option<String>,
-    _pi_updates_task: Task<()>,
+    /// The setup whose providers Settings shows and logs in to.
+    providers_setup: SetupKey,
+    /// `pi_setups` as the app last acted on it, to see what an edit changed.
+    known_setups: Vec<PiSetup>,
     focus_handle: FocusHandle,
     plugins: Entity<PluginRegistry>,
     _plugin_subscriptions: Vec<Subscription>,
-    _check_task: Task<()>,
     _prompt_task: Task<()>,
     _open_task: Task<()>,
-    /// Checking pi before every open session gets a fresh pi.
-    reloading_sessions: bool,
-    _reload_task: Task<()>,
+    /// The projects whose pi is checked before their open sessions get a
+    /// fresh one.
+    reloading: HashSet<PathBuf>,
     _save_task: Task<()>,
     animation: AnimationTicker,
 }
@@ -434,15 +468,26 @@ impl HubView {
                     });
                 }
             }
+            if Settings::get(cx).pi_setups != this.known_setups {
+                this.setups_changed(cx);
+            }
+            this.ensure_setup_fields(cx);
             cx.notify();
         })
         .detach();
         // Installed or updated pi in a terminal? Coming back checks again.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-            if window.is_window_active()
-                && matches!(this.installation, InstallationState::Failed(_))
-            {
-                this.check_installation(cx);
+            if !window.is_window_active() {
+                return;
+            }
+            let failed: Vec<SetupKey> = this
+                .setups
+                .iter()
+                .filter(|(_, setup)| matches!(setup.installation, InstallationState::Failed(_)))
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in failed {
+                this.check_setup(key, cx);
             }
         })
         .detach();
@@ -530,7 +575,8 @@ impl HubView {
         let mut this = Self {
             workspaces: Vec::new(),
             active_chat: None,
-            installation: InstallationState::Checking,
+            setups: HashMap::new(),
+            last_project: None,
             notice: None,
             opening_session: None,
             state_path,
@@ -555,23 +601,22 @@ impl HubView {
             diff_panel,
             files_panel,
             panel_menu: None,
+            project_menu: None,
             resizing_dock: None,
             panels_follow: None,
             tab_order: Vec::new(),
 
-            pi_updates: pi_updates::Updates::default(),
             update_popover: None,
             update_popover_closed_at: None,
             pi_updating: None,
-            _pi_updates_task: Task::ready(()),
+            providers_setup: None,
+            known_setups: Settings::get(cx).pi_setups.clone(),
             focus_handle: cx.focus_handle(),
             plugins,
             _plugin_subscriptions: plugin_subscriptions,
-            _check_task: Task::ready(()),
             _prompt_task: Task::ready(()),
             _open_task: Task::ready(()),
-            reloading_sessions: false,
-            _reload_task: Task::ready(()),
+            reloading: HashSet::new(),
             _save_task: Task::ready(()),
             animation: AnimationTicker::default(),
         };
@@ -658,11 +703,47 @@ impl HubView {
             .collect()
     }
 
-    /// ⌘⇧R: every open session gets a fresh pi, so updated pi, extensions,
-    /// skills and settings take effect without reopening each one.
+    /// ⌘⇧R: every open session of the project in view gets a fresh pi, so
+    /// an updated pi, extensions, skills and settings take effect without
+    /// reopening each one. Other projects keep working.
     fn reload_sessions(&mut self, _: &ReloadSessions, window: &mut Window, cx: &mut Context<Self>) {
-        let chats = self.open_chats();
-        if chats.is_empty() || self.reloading_sessions {
+        if let Some(project) = self.viewed_project(cx) {
+            self.reload_project_sessions(Some(project), window, cx);
+        }
+    }
+
+    /// The same for every project (File → Reload All Sessions).
+    fn reload_all_sessions(
+        &mut self,
+        _: &ReloadAllSessions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reload_project_sessions(None, window, cx);
+    }
+
+    /// The open sessions of `project`, or of every project.
+    fn chats_of(&self, project: Option<&Path>) -> Vec<Entity<ChatView>> {
+        self.workspaces
+            .iter()
+            .filter(|entry| project.is_none_or(|project| entry.path == project))
+            .flat_map(|entry| entry.chats.iter().map(|chat| chat.view.clone()))
+            .collect()
+    }
+
+    /// Asks first when pi is working in a session that would be restarted.
+    fn reload_project_sessions(
+        &mut self,
+        project: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chats = self.chats_of(project.as_deref());
+        let busy = match &project {
+            Some(project) => self.reloading.contains(project),
+            None => !self.reloading.is_empty(),
+        };
+        if chats.is_empty() || busy {
             return;
         }
         let running = chats
@@ -670,7 +751,7 @@ impl HubView {
             .filter(|chat| chat.read(cx).is_running())
             .count();
         if running == 0 {
-            self.restart_sessions(cx);
+            self.restart_sessions(project, cx);
             return;
         }
         let question = t!("hub-reload-question", count = running);
@@ -683,49 +764,241 @@ impl HubView {
         );
         cx.spawn(async move |this, cx| {
             if answer.await.ok() == Some(0) {
-                this.update(cx, |this, cx| this.restart_sessions(cx)).ok();
+                this.update(cx, |this, cx| this.restart_sessions(project, cx))
+                    .ok();
             }
         })
         .detach();
     }
 
-    /// Checks pi again (it may have been updated), then restarts each open
-    /// session with it.
-    fn restart_sessions(&mut self, cx: &mut Context<Self>) {
-        self.reloading_sessions = true;
-        let check = cx.background_spawn(async { pi::check_installation() });
-        self._reload_task = cx.spawn(async move |this, cx| {
-            let result = check.await;
-            this.update(cx, |this, cx| {
-                this.reloading_sessions = false;
-                match result {
-                    Ok(installation) => {
-                        eprintln!(
-                            "pi-gpui: reloading open sessions with pi {}",
-                            installation.version
-                        );
-                        let version = installation.version;
-                        AutoUpdater::global(cx)
-                            .update(cx, |updater, _| updater.set_pi_version(version));
-                        this.installation = InstallationState::Ready(installation.clone());
-                        let chats = this.open_chats();
-                        for chat in &chats {
-                            chat.update(cx, |chat, cx| chat.restart(installation.clone(), cx));
-                        }
-                        this.notice =
-                            Some((t!("hub-reloaded", count = chats.len()), Color::Default));
-                        this.check_pi_updates(cx);
-                    }
-                    Err(error) => {
-                        eprintln!("pi-gpui: {error}");
-                        this.installation = InstallationState::Failed(error);
-                    }
-                }
-                cx.notify();
+    /// Checks pi again (it may have been updated), then restarts the open
+    /// sessions of `project`, or of every project, with it. Each setup is
+    /// checked once.
+    fn restart_sessions(&mut self, project: Option<PathBuf>, cx: &mut Context<Self>) {
+        let projects = self
+            .workspaces
+            .iter()
+            .filter(|entry| {
+                project
+                    .as_ref()
+                    .is_none_or(|project| *project == entry.path)
             })
-            .ok();
-        });
+            .map(|entry| entry.path.clone())
+            .collect();
+        self.restart_projects(projects, cx);
+    }
+
+    /// The projects that run on the setup `key`.
+    fn projects_on(&self, key: &SetupKey, cx: &App) -> Vec<PathBuf> {
+        self.workspaces
+            .iter()
+            .filter(|entry| self.setup_key(&entry.path, cx) == *key)
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    fn restart_projects(&mut self, projects: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut by_setup: Vec<(SetupKey, Vec<PathBuf>)> = Vec::new();
+        for entry in &self.workspaces {
+            if entry.chats.is_empty() || !projects.contains(&entry.path) {
+                continue;
+            }
+            let key = self.setup_key(&entry.path, cx);
+            match by_setup.iter_mut().find(|(known, _)| *known == key) {
+                Some((_, projects)) => projects.push(entry.path.clone()),
+                None => by_setup.push((key, vec![entry.path.clone()])),
+            }
+        }
+        for (key, projects) in by_setup {
+            self.reloading.extend(projects.iter().cloned());
+            let launch = Settings::get(cx).launch(&key);
+            let check = cx.background_spawn(async move { pi::check_installation(&launch) });
+            cx.spawn(async move |this, cx| {
+                let result = check.await;
+                this.update(cx, |this, cx| {
+                    for project in &projects {
+                        this.reloading.remove(project);
+                    }
+                    match result {
+                        Ok(installation) => {
+                            eprintln!(
+                                "pi-gpui: reloading open sessions with pi {}",
+                                installation.version
+                            );
+                            this.set_installation(
+                                &key,
+                                InstallationState::Ready(installation.clone()),
+                                cx,
+                            );
+                            let chats: Vec<Entity<ChatView>> = projects
+                                .iter()
+                                .flat_map(|project| this.chats_of(Some(project)))
+                                .collect();
+                            for chat in &chats {
+                                chat.update(cx, |chat, cx| chat.restart(installation.clone(), cx));
+                            }
+                            this.notice =
+                                Some((t!("hub-reloaded", count = chats.len()), Color::Default));
+                            this.check_pi_updates(&key, cx);
+                        }
+                        Err(error) => {
+                            eprintln!("pi-gpui: {error}");
+                            this.set_installation(&key, InstallationState::Failed(error), cx);
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    // The pi of each setup.
+
+    /// `pi_setups` was edited, in Settings or in the file. Checks the pi of
+    /// the setups that changed and moves the affected projects over: open
+    /// sessions restart, unless pi is working in one of them.
+    fn setups_changed(&mut self, cx: &mut Context<Self>) {
+        let old = std::mem::replace(&mut self.known_setups, Settings::get(cx).pi_setups.clone());
+        let new = self.known_setups.clone();
+        let launch_in = |setups: &[PiSetup], key: &SetupKey| {
+            setups::named(setups, key).map(|setup| setup.launch.clone())
+        };
+
+        // Setups that are new or run pi differently get checked; those
+        // that are gone are forgotten.
+        let mut keys: Vec<SetupKey> = vec![None];
+        keys.extend(new.iter().map(|setup| Some(setup.name.clone())));
+        self.setups.retain(|key, _| keys.contains(key));
+        for key in &keys {
+            if !self.setups.contains_key(key) || launch_in(&old, key) != launch_in(&new, key) {
+                self.check_setup(key.clone(), cx);
+            }
+        }
+        if !keys.contains(&self.providers_setup) {
+            self.providers_setup = None;
+        }
+        // The list of providers is that of one agent directory.
+        self.providers = None;
+
+        // A project runs differently when it moved to another setup or its
+        // setup changed.
+        let runs = |setups: &[PiSetup], project: &Path| {
+            setups::of_project(setups, project)
+                .map(|setup| (setup.name.clone(), setup.launch.clone()))
+        };
+        let mut moved = Vec::new();
+        let mut busy = Vec::new();
+        for entry in &self.workspaces {
+            if runs(&old, &entry.path) == runs(&new, &entry.path) || entry.chats.is_empty() {
+                continue;
+            }
+            if entry.has_running_chat(cx) {
+                busy.push(entry.name.to_string());
+            } else {
+                moved.push(entry.path.clone());
+            }
+        }
+        if !moved.is_empty() {
+            self.restart_projects(moved, cx);
+        }
+        if !busy.is_empty() {
+            self.notice = Some((
+                t!("setups-reload-to-apply", projects = busy.join(", ")),
+                Color::Warning,
+            ));
+        }
+        // Sessions are listed from the folders of every setup.
+        let listed: Vec<PathBuf> = self
+            .workspaces
+            .iter()
+            .filter(|entry| entry.sessions_state != SessionsState::NotLoaded)
+            .map(|entry| entry.path.clone())
+            .collect();
+        for path in listed {
+            self.load_sessions(&path, cx);
+        }
+        cx.notify();
+    }
+
+    /// The setup `project` runs on: its name, or `None` for the default one.
+    fn setup_key(&self, project: &Path, cx: &App) -> SetupKey {
+        Settings::get(cx).setup_key(project)
+    }
+
+    /// The project in view: the one of the session in the main area, else
+    /// the one that was used last.
+    fn viewed_project(&self, cx: &App) -> Option<PathBuf> {
+        self.active_chat
+            .as_ref()
+            .map(|chat| chat.read(cx).workspace().to_path_buf())
+            .or_else(|| self.last_project.clone())
+    }
+
+    /// The setup the footer, the setup screen and the update buttons are
+    /// about: that of the project in view.
+    fn viewed_setup(&self, cx: &App) -> SetupKey {
+        self.viewed_project(cx)
+            .and_then(|project| self.setup_key(&project, cx))
+    }
+
+    fn installation_of(&self, key: &SetupKey) -> &InstallationState {
+        self.setups
+            .get(key)
+            .map_or(&CHECKING, |setup| &setup.installation)
+    }
+
+    /// The pi of the setup in view.
+    fn installation(&self, cx: &App) -> &InstallationState {
+        self.installation_of(&self.viewed_setup(cx))
+    }
+
+    /// The updates found for the setup in view.
+    fn pi_updates(&self, cx: &App) -> pi_updates::Updates {
+        self.setups
+            .get(&self.viewed_setup(cx))
+            .map(|setup| setup.updates.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_installation(&mut self, key: &SetupKey, state: InstallationState, cx: &mut App) {
+        self.setups
+            .entry(key.clone())
+            .or_insert_with(SetupState::new)
+            .installation = state;
+        // The app only updates itself to a release that supports every pi
+        // in use, so the updater hears about the oldest one.
+        let in_use = self.setups_in_use(cx);
+        let oldest = self
+            .setups
+            .iter()
+            .filter(|(key, _)| in_use.contains(key))
+            .filter_map(|(_, setup)| match &setup.installation {
+                InstallationState::Ready(installation) => Some(installation.version),
+                _ => None,
+            })
+            .min();
+        if let Some(version) = oldest {
+            AutoUpdater::global(cx).update(cx, |updater, _| updater.set_pi_version(version));
+        }
+    }
+
+    /// The setups that projects run on; the default one when there is no
+    /// project yet.
+    fn setups_in_use(&self, cx: &App) -> Vec<SetupKey> {
+        let mut keys: Vec<SetupKey> = Vec::new();
+        for entry in &self.workspaces {
+            let key = self.setup_key(&entry.path, cx);
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        if keys.is_empty() {
+            keys.push(None);
+        }
+        keys
     }
 
     fn toggle_details(&mut self, _: &ToggleDetails, _: &mut Window, cx: &mut Context<Self>) {
@@ -781,45 +1054,77 @@ impl HubView {
         });
     }
 
+    /// Checks the pi of every setup: the default one and those of
+    /// `pi_setups`. A setup that is gone from the settings is forgotten.
     fn check_installation(&mut self, cx: &mut Context<Self>) {
-        self.installation = InstallationState::Checking;
-        let check = cx.background_spawn(async { pi::check_installation() });
+        let mut keys: Vec<SetupKey> = vec![None];
+        keys.extend(
+            Settings::get(cx)
+                .pi_setups
+                .iter()
+                .map(|setup| Some(setup.name.clone())),
+        );
+        self.setups.retain(|key, _| keys.contains(key));
+        for key in keys {
+            self.check_setup(key, cx);
+        }
+    }
+
+    /// Finds the pi of one setup and reads its version.
+    fn check_setup(&mut self, key: SetupKey, cx: &mut Context<Self>) {
+        let launch = Settings::get(cx).launch(&key);
+        let check = cx.background_spawn(async move { pi::check_installation(&launch) });
         // Sessions start once plugins are known, so pi gets their extensions.
         // Reading a plugin folder can wait on a macOS permission prompt; do
         // not hold the sessions for that.
         let plugins_loaded = self.plugins.read(cx).loaded();
         let patience = cx.background_executor().timer(PLUGIN_LOAD_PATIENCE);
-        self._check_task = cx.spawn(async move |this, cx| {
-            let result = check.await;
-            futures::future::select(Box::pin(plugins_loaded), Box::pin(patience)).await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(installation) => {
-                        eprintln!(
-                            "pi-gpui: using pi {} from {}",
-                            installation.version,
-                            installation.executable.display()
-                        );
-                        let version = installation.version;
-                        AutoUpdater::global(cx)
-                            .update(cx, |updater, _| updater.set_pi_version(version));
-                        this.installation = InstallationState::Ready(installation);
-                        this.check_pi_updates(cx);
-                        match this.pending_open.take() {
-                            Some((path, Some(session))) => this.open_session(&path, session, cx),
-                            Some((path, None)) => this.start_chat(&path, None, cx),
-                            None => {}
+        let task = cx.spawn({
+            let key = key.clone();
+            async move |this, cx| {
+                let result = check.await;
+                futures::future::select(Box::pin(plugins_loaded), Box::pin(patience)).await;
+                this.update(cx, |this, cx| {
+                    match result {
+                        Ok(installation) => {
+                            eprintln!(
+                                "pi-gpui: using pi {} from {}{}",
+                                installation.version,
+                                installation.executable.display(),
+                                key.as_ref()
+                                    .map(|name| format!(" for the setup {name}"))
+                                    .unwrap_or_default()
+                            );
+                            this.set_installation(&key, InstallationState::Ready(installation), cx);
+                            this.check_pi_updates(&key, cx);
+                            // What was waiting for this pi to be known.
+                            let waiting = this
+                                .pending_open
+                                .as_ref()
+                                .is_some_and(|(path, _)| this.setup_key(path, cx) == key);
+                            if waiting {
+                                match this.pending_open.take() {
+                                    Some((path, Some(session))) => {
+                                        this.open_session(&path, session, cx)
+                                    }
+                                    Some((path, None)) => this.start_chat(&path, None, cx),
+                                    None => {}
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("pi-gpui: {error}");
+                            this.set_installation(&key, InstallationState::Failed(error), cx);
                         }
                     }
-                    Err(error) => {
-                        eprintln!("pi-gpui: {error}");
-                        this.installation = InstallationState::Failed(error);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
+                    cx.notify();
+                })
+                .ok();
+            }
         });
+        let setup = self.setups.entry(key).or_insert_with(SetupState::new);
+        setup.installation = InstallationState::Checking;
+        setup._check_task = task;
         cx.notify();
     }
 
@@ -848,7 +1153,8 @@ impl HubView {
             .filter(|path| path.is_file());
         self.add_workspace(workspace.clone(), cx);
         self.save(cx);
-        if matches!(self.installation, InstallationState::Checking) {
+        let key = self.setup_key(&workspace, cx);
+        if matches!(self.installation_of(&key), InstallationState::Checking) {
             self.pending_open = Some((workspace, session));
             cx.notify();
             return;
@@ -1075,7 +1381,11 @@ impl HubView {
         activate: bool,
         cx: &mut Context<Self>,
     ) -> Option<Entity<ChatView>> {
-        let installation = match &self.installation {
+        // The main area shows what is wrong with this project's pi, if
+        // anything is.
+        self.last_project = Some(workspace.to_path_buf());
+        let key = self.setup_key(workspace, cx);
+        let installation = match self.installation_of(&key) {
             InstallationState::Ready(installation) => installation.clone(),
             InstallationState::Checking => {
                 self.notice = Some((t!("hub-pi-being-checked"), Color::Warning));
@@ -1261,7 +1571,8 @@ impl HubView {
             );
             return;
         };
-        let InstallationState::Ready(installation) = &self.installation else {
+        let key = self.setup_key(&workspace, cx);
+        let InstallationState::Ready(installation) = self.installation_of(&key) else {
             reply.finish(&plugins, Err("pi is not ready yet".into()), cx);
             return;
         };
@@ -1304,7 +1615,9 @@ impl HubView {
             reply.finish(&self.plugins, Err(error), cx);
             return;
         }
-        let check = cx.background_spawn(async { pi::check_installation() });
+        let key = self.setup_key(chat.read(cx).workspace(), cx);
+        let launch = Settings::get(cx).launch(&key);
+        let check = cx.background_spawn(async move { pi::check_installation(&launch) });
         cx.spawn(async move |this, cx| {
             let result = check.await;
             this.update(cx, |this, cx| {
@@ -1312,15 +1625,13 @@ impl HubView {
                     Ok(installation) => installation,
                     Err(error) => {
                         let message = error.to_string();
-                        this.installation = InstallationState::Failed(error);
+                        this.set_installation(&key, InstallationState::Failed(error), cx);
                         reply.finish(&this.plugins, Err(message), cx);
                         cx.notify();
                         return;
                     }
                 };
-                let version = installation.version;
-                AutoUpdater::global(cx).update(cx, |updater, _| updater.set_pi_version(version));
-                this.installation = InstallationState::Ready(installation.clone());
+                this.set_installation(&key, InstallationState::Ready(installation.clone()), cx);
                 chat.update(cx, |chat, cx| chat.restart(installation, cx));
                 let info = this.session_info(&chat, cx);
                 reply.finish(&this.plugins, Ok(info), cx);
@@ -1334,7 +1645,8 @@ impl HubView {
     /// `app.checkUpdates`: checks the app (and stages a newer release) and
     /// pi with its packages, then answers with both.
     fn check_updates_for_plugin(&mut self, reply: PluginReply, cx: &mut Context<Self>) {
-        let installation = match &self.installation {
+        let key = self.viewed_setup(cx);
+        let installation = match self.installation_of(&key) {
             InstallationState::Ready(installation) => Some(installation.clone()),
             _ => None,
         };
@@ -1381,7 +1693,9 @@ impl HubView {
                             })
                         })
                         .collect();
-                    this.pi_updates = updates;
+                    if let Some(setup) = this.setups.get_mut(&key) {
+                        setup.updates = updates;
+                    }
                 }
                 reply.finish(&this.plugins, Ok(result), cx);
                 cx.notify();
@@ -1681,9 +1995,11 @@ impl HubView {
     /// Spinners in the sidebar. A running active chat already re-renders the
     /// hub (notifying a view also dirties its ancestors), so it does not count.
     fn sidebar_is_animating(&self, cx: &App) -> bool {
-        matches!(self.installation, InstallationState::Checking)
+        self.setups
+            .values()
+            .any(|setup| matches!(setup.installation, InstallationState::Checking))
             || self.pi_updating.is_some()
-            || self.reloading_sessions
+            || !self.reloading.is_empty()
             || self.opening_session.is_some()
             || self.plugins.read(cx).has_busy_status()
             || self.workspaces.iter().any(|entry| {
@@ -1707,7 +2023,12 @@ impl HubView {
                 div()
                     .id("sidebar-scroll")
                     .when(
-                        matches!(self.installation, InstallationState::Failed(_)),
+                        // Dim only when no project can work: the default
+                        // pi is missing and no setup has its own.
+                        matches!(self.installation_of(&None), InstallationState::Failed(_))
+                            && !self.setups.values().any(|setup| {
+                                matches!(setup.installation, InstallationState::Ready(_))
+                            }),
                         |this| this.opacity(0.55),
                     )
                     .flex_1()
@@ -2450,8 +2771,25 @@ impl HubView {
             (IconName::ChevronRight, IconName::Folder)
         };
 
+        let reloading = self.reloading.contains(&path);
         let row_actions = h_flex()
             .gap(px(2.))
+            // Reloading is per project: each one has its own pi.
+            .when(!entry.chats.is_empty(), |this| {
+                this.child(
+                    IconButton::new(("reload-sessions", index), IconName::Refresh)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .loading(reloading)
+                        .tooltip(Tooltip::with_keys(t!("hub-reload-project"), "⌘⇧R"))
+                        .on_click(cx.listener({
+                            let path = path.clone();
+                            move |this, _, window, cx| {
+                                this.reload_project_sessions(Some(path.clone()), window, cx)
+                            }
+                        })),
+                )
+            })
             .child(
                 IconButton::new(("new-chat", index), IconName::Plus)
                     .size(ButtonSize::Compact)
@@ -2994,7 +3332,8 @@ impl HubView {
         let Some(file) = row.file.clone() else {
             return;
         };
-        let InstallationState::Ready(installation) = &self.installation else {
+        let key = self.setup_key(&row.workspace, cx);
+        let InstallationState::Ready(installation) = self.installation_of(&key) else {
             self.notice = Some((t!("hub-pi-not-ready"), Color::Warning));
             return;
         };
@@ -3220,7 +3559,7 @@ impl HubView {
             .py(px(8.))
             .border_t_1()
             .border_color(colors.border_variant);
-        match &self.installation {
+        match self.installation(cx) {
             InstallationState::Checking => footer.child(
                 h_flex()
                     .gap(px(6.))
@@ -3512,9 +3851,11 @@ impl HubView {
                 ui_font: text_field(settings.ui_font_family.clone(), ".SystemUIFont", cx),
                 code_font: text_field(settings.buffer_font_family.clone(), "JetBrains Mono NL", cx),
                 plugin_fields: Default::default(),
+                setup_fields: Default::default(),
                 scroll: ScrollHandle::new(),
             });
             self.ensure_plugin_fields(cx);
+            self.ensure_setup_fields(cx);
         }
         self.ensure_providers(cx);
         window.focus(&self.focus_handle);
@@ -4105,7 +4446,10 @@ impl HubView {
                     .py(px(28.))
                     .child(header)
                     .children(error_banner)
+                    .child(group(t!("setups-title").into()))
+                    .children(self.render_setups(cx))
                     .child(group(t!("settings-model-providers").into()))
+                    .children(self.render_providers_setup(cx))
                     .children(self.render_providers(cx))
                     .child(group(t!("settings-language").into()))
                     .child(row(
@@ -4285,21 +4629,29 @@ impl HubView {
         }
     }
 
-    /// Looks for pi and package updates in the background.
-    fn check_pi_updates(&mut self, cx: &mut Context<Self>) {
-        let InstallationState::Ready(installation) = &self.installation else {
+    /// Looks for updates of a setup's pi and packages in the background.
+    fn check_pi_updates(&mut self, key: &SetupKey, cx: &mut Context<Self>) {
+        let InstallationState::Ready(installation) = self.installation_of(key) else {
             return;
         };
         let installation = installation.clone();
         let check = cx.background_spawn(async move { pi_updates::check(&installation) });
-        self._pi_updates_task = cx.spawn(async move |this, cx| {
-            let updates = check.await;
-            this.update(cx, |this, cx| {
-                this.pi_updates = updates;
-                cx.notify();
-            })
-            .ok();
+        let task = cx.spawn({
+            let key = key.clone();
+            async move |this, cx| {
+                let updates = check.await;
+                this.update(cx, |this, cx| {
+                    if let Some(setup) = this.setups.get_mut(&key) {
+                        setup.updates = updates;
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
         });
+        if let Some(setup) = self.setups.get_mut(key) {
+            setup._updates_task = task;
+        }
     }
 
     fn toggle_update_popover(&mut self, popover: UpdatePopover, cx: &mut Context<Self>) {
@@ -4324,15 +4676,16 @@ impl HubView {
     /// Runs `pi update <args>` and reports back. Open sessions keep the pi
     /// and extensions they started with until they are reopened.
     fn run_pi_update(&mut self, label: String, args: Vec<String>, cx: &mut Context<Self>) {
-        let InstallationState::Ready(installation) = &self.installation else {
+        let key = self.viewed_setup(cx);
+        let InstallationState::Ready(installation) = self.installation_of(&key) else {
             return;
         };
+        let installation = installation.clone();
         if self.pi_updating.is_some() {
             return;
         }
         self.update_popover = None;
         self.pi_updating = Some(label.clone());
-        let installation = installation.clone();
         let updates_pi = args.is_empty();
         let target = args.clone();
         let job = cx.background_spawn(async move {
@@ -4343,15 +4696,23 @@ impl HubView {
             let result = job.await;
             this.update(cx, |this, cx| {
                 this.pi_updating = None;
-                let open_sessions = this.workspaces.iter().any(|entry| !entry.chats.is_empty());
-                if result.is_ok() {
+                // Only the sessions of this setup run the pi that was updated.
+                let open_sessions = this
+                    .projects_on(&key, cx)
+                    .iter()
+                    .any(|project| !this.chats_of(Some(project)).is_empty());
+                if let Some(updates) = this
+                    .setups
+                    .get_mut(&key)
+                    .map(|setup| &mut setup.updates)
+                    .filter(|_| result.is_ok())
+                {
                     // Drop what was just updated right away; the re-check
                     // below takes a few seconds (npm, `pi list`).
                     match target.as_slice() {
-                        [] => this.pi_updates.pi = None,
-                        [flag] if flag == "--extensions" => this.pi_updates.packages.clear(),
-                        sources => this
-                            .pi_updates
+                        [] => updates.pi = None,
+                        [flag] if flag == "--extensions" => updates.packages.clear(),
+                        sources => updates
                             .packages
                             .retain(|package| !sources.contains(&package.source)),
                     }
@@ -4368,9 +4729,9 @@ impl HubView {
                 });
                 if updates_pi {
                     // The version gate runs again and then looks for updates.
-                    this.check_installation(cx);
+                    this.check_setup(key, cx);
                 } else {
-                    this.check_pi_updates(cx);
+                    this.check_pi_updates(&key, cx);
                 }
                 cx.notify();
             })
@@ -4458,7 +4819,7 @@ impl HubView {
                     Color::Muted
                 }))
         };
-        if let Some(version) = self.pi_updates.pi {
+        if let Some(version) = self.pi_updates(cx).pi {
             let accent =
                 pi_updates::compatibility(version) != pi_updates::PiCompatibility::NeedsAppUpdate;
             let element = chip(
@@ -4470,7 +4831,7 @@ impl HubView {
             );
             buttons.push(self.with_update_popover(element, UpdatePopover::Pi, cx));
         }
-        let count = self.pi_updates.packages.len();
+        let count = self.pi_updates(cx).packages.len();
         if count > 0 {
             let text = t!("piup-extensions", count = count);
             let element = chip(
@@ -4532,10 +4893,10 @@ impl HubView {
     }
 
     fn render_pi_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(latest) = self.pi_updates.pi else {
+        let Some(latest) = self.pi_updates(cx).pi else {
             return div().into_any_element();
         };
-        let current = match &self.installation {
+        let current = match self.installation(cx) {
             InstallationState::Ready(installation) => installation.version.to_string(),
             _ => "?".to_string(),
         };
@@ -4597,7 +4958,7 @@ impl HubView {
     }
 
     fn render_extension_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let packages = self.pi_updates.packages.clone();
+        let packages = self.pi_updates(cx).packages.clone();
         let rows: Vec<AnyElement> = packages
             .iter()
             .enumerate()
@@ -4866,19 +5227,6 @@ impl HubView {
                     .children(plugin_statuses)
                     .children(status)
                     .children(self.render_update_chip(cx))
-                    .when(
-                        !self.workspaces.iter().all(|entry| entry.chats.is_empty()),
-                        |this| {
-                            this.child(
-                                IconButton::new("reload-sessions", IconName::Refresh)
-                                    .loading(self.reloading_sessions)
-                                    .tooltip(Tooltip::with_keys(t!("titlebar-reload"), "⌘⇧R"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.reload_sessions(&ReloadSessions, window, cx)
-                                    })),
-                            )
-                        },
-                    )
                     .when_some(self.active_chat.clone(), |this, chat| {
                         this.child(
                             IconButton::new("session-tree", IconName::ListTree)
@@ -5119,8 +5467,8 @@ impl Render for HubView {
                         AnyView::from(chat.clone()).cached(StyleRefinement::default().size_full()),
                     )
                     .into_any_element(),
-                None => match &self.installation {
-                    InstallationState::Failed(error) => self.render_pi_setup(error, cx),
+                None => match self.installation(cx) {
+                    InstallationState::Failed(error) => self.render_pi_setup(&error.clone(), cx),
                     _ => self.render_placeholder(cx).into_any_element(),
                 },
             }
@@ -5142,6 +5490,7 @@ impl Render for HubView {
             .on_action(cx.listener(Self::toggle_files))
             .on_action(cx.listener(Self::toggle_changes))
             .on_action(cx.listener(Self::reload_sessions))
+            .on_action(cx.listener(Self::reload_all_sessions))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 let Some(side) = this.resizing_dock else {
                     return;
@@ -5216,6 +5565,11 @@ impl Render for HubView {
                 self.session_menu
                     .as_ref()
                     .map(|menu| self.render_session_menu(menu, cx)),
+            )
+            .children(
+                self.project_menu
+                    .as_ref()
+                    .map(|menu| self.render_project_menu(menu, cx)),
             )
             .children(
                 self.panel_menu

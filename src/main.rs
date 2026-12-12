@@ -33,6 +33,7 @@ mod session_links;
 mod session_search;
 mod sessions;
 mod settings;
+mod setups;
 #[cfg(not(target_os = "macos"))]
 mod single_instance;
 mod text_input;
@@ -267,7 +268,8 @@ fn app_menus() -> Vec<Menu> {
             items: vec![
                 MenuItem::action(t!("menu-new-session"), hub::NewChat),
                 MenuItem::action(t!("menu-close-session"), hub::CloseChat),
-                MenuItem::action(t!("menu-reload-all-sessions"), hub::ReloadSessions),
+                MenuItem::action(t!("menu-reload-sessions"), hub::ReloadSessions),
+                MenuItem::action(t!("menu-reload-all-sessions"), hub::ReloadAllSessions),
                 MenuItem::action(t!("menu-add-project"), hub::AddWorkspace),
                 MenuItem::separator(),
                 MenuItem::action(t!("menu-search-sessions"), hub::SearchSessions),

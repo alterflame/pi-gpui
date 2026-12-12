@@ -20,6 +20,7 @@ menu-quit = Завершити Pi GPUI
 menu-file = Файл
 menu-new-session = Нова сесія
 menu-close-session = Закрити сесію
+menu-reload-sessions = Перезавантажити сесії проєкту
 menu-reload-all-sessions = Перезавантажити всі сесії
 menu-add-project = Додати проєкт…
 menu-search-sessions = Пошук у сесіях…
@@ -50,7 +51,6 @@ titlebar-ready = Готово
 titlebar-stopped = Зупинено
 titlebar-settings = Налаштування
 titlebar-search = Пошук
-titlebar-reload = Перезавантажити всі відкриті сесії
 titlebar-session-tree = Дерево сесії
 titlebar-collapse-step-details = Згорнути деталі кроків
 titlebar-expand-step-details = Розгорнути деталі кроків
@@ -95,6 +95,7 @@ hub-hide-panel = Сховати панель
 hub-check-for-updates = Перевірити оновлення
 hub-about = Про Pi GPUI
 hub-quit = Вийти
+hub-reload-project = Перезавантажити сесії цього проєкту
 hub-remove-while-running = Триває робота: спершу зупиніть її
 hub-remove-project = Прибрати зі списку
 hub-hide-hidden-sessions = Сховати приховані сесії
@@ -683,6 +684,8 @@ pi-not-found = pi не знайдено. Встановіть pi або вкаж
 pi-version-unreadable = Не вдалося дізнатися версію { $program }: { $details }
 pi-too-old = Встановлений pi { $version } ({ $program }) застарий: застосунку потрібен pi { $needed } або новіший. Оновіть pi і відкрийте застосунок знову.
 pi-too-new = Встановлений pi { $version } ({ $program }) це нова мажорна версія: застосунок підтримує pi { $major }.x. Перевірте оновлення застосунку.
+# A setup names a pi that is not there.
+pi-no-such-file = такого файлу немає
 pi-could-not-run-pi = не вдалося запустити pi: { $error }
 pi-update-failed = pi update завершився з помилкою
 pi-unexpected-output = неочікуваний вивід `{ $output }`
@@ -764,3 +767,38 @@ limit-weekly = тижневий ліміт
 limit-daily = денний ліміт
 limit-hours = ліміт на { $hours } год
 limit-minutes = ліміт на { $minutes } хв
+
+## pi setups: a pi of its own for a project
+
+setups-not-a-list = "pi_setups" має бути списком сетапів.
+setups-no-name = У сетапу { $number } в "pi_setups" немає "name", його пропущено.
+setups-duplicate = Є два сетапи з назвою «{ $name }»; другий пропущено.
+setups-project-twice = { $project } вказано в сетапах «{ $first }» і «{ $second }»; він працює на «{ $first }».
+# pi is working in these projects, so their sessions were not restarted.
+setups-reload-to-apply = Сетап pi змінився для: { $projects }. Перезавантажте сесії проєкту (⌘⇧R), коли pi закінчить, щоб вони його використовували.
+# The section of Settings.
+setups-title = Сетапи pi
+setups-about = Сетап визначає, як pi працює для його проєктів: який pi і яка тека агента з власними акаунтами, налаштуваннями й розширеннями. Проєкт, якого немає в жодному сетапі, працює на pi за замовчуванням. Змінні й аргументи для pi задаються в settings.json.
+# The pi found on the system, with its own agent folder.
+setups-default = За замовчуванням
+# The menu of a project in the sidebar.
+setups-menu-title = На чому працює проєкт
+setups-manage = Налаштувати сетапи…
+setups-new = Новий сетап
+# The name a new setup gets.
+setups-new-name = Сетап { $number }
+setups-remove = Видалити сетап
+setups-field-name = Назва
+setups-field-agent-dir = Тека агента
+setups-field-pi = pi
+# Shown in the empty pi field of a setup.
+setups-field-pi-placeholder = pi, знайдений у системі
+setups-projects = { $count ->
+    [one] { $count } проєкт
+    [few] { $count } проєкти
+   *[many] { $count } проєктів
+}
+# A setup also sets environment variables and arguments in settings.json.
+setups-extras = Змінних: { $variables }, аргументів: { $arguments }
+# Above the list of model providers: whose accounts they are.
+setups-providers-of = Акаунти сетапу

@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::pi::Launch;
+
 /// pi-gui refreshes its leases every minute and treats them as stale after five.
 const LEASE_TTL: Duration = Duration::from_secs(5 * 60);
 const TITLE_MAX_CHARS: usize = 80;
@@ -70,12 +72,42 @@ pub fn list_sessions(workspace: &Path, limit: usize) -> Vec<SessionSummary> {
 /// global `sessionDir` settings, then `<agent dir>/sessions`. Sessions are
 /// normally grouped in a per-workspace subdirectory; a custom directory may be
 /// flat, so both locations are scanned and filtered by the header `cwd`.
+///
+/// A project can have sessions from more than one setup (it was moved from
+/// one to another, or pi was used in a terminal with another profile), so the
+/// folders of every setup are returned, the default one first.
 pub fn session_directories(workspace: &Path) -> Vec<PathBuf> {
-    let agent_directory = std::env::var_os("PI_CODING_AGENT_DIR")
-        .map(PathBuf::from)
-        .or_else(|| home_directory().map(|home| home.join(".pi/agent")));
+    let mut launches = vec![Launch::default()];
+    if let Ok(setups) = SETUP_LAUNCHES.read() {
+        launches.extend(setups.iter().cloned());
+    }
+    let mut directories = Vec::new();
+    for launch in &launches {
+        for directory in session_directories_of(workspace, launch) {
+            if !directories.contains(&directory) {
+                directories.push(directory);
+            }
+        }
+    }
+    directories
+}
 
-    let base = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
+/// How the setups of `settings.json` run pi: where else sessions can be.
+static SETUP_LAUNCHES: std::sync::RwLock<Vec<Launch>> = std::sync::RwLock::new(Vec::new());
+
+/// Called when the settings are read.
+pub fn set_setup_launches(launches: Vec<Launch>) {
+    if let Ok(mut current) = SETUP_LAUNCHES.write() {
+        *current = launches;
+    }
+}
+
+/// Where a pi started with `launch` keeps the sessions of `workspace`.
+pub fn session_directories_of(workspace: &Path, launch: &Launch) -> Vec<PathBuf> {
+    let agent_directory = launch.agent_directory();
+
+    let base = launch
+        .variable("PI_CODING_AGENT_SESSION_DIR")
         .map(PathBuf::from)
         .or_else(|| setting_session_dir(&workspace.join(".pi/settings.json")))
         .or_else(|| {

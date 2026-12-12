@@ -1586,8 +1586,12 @@ impl ChatView {
             "get_session_stats" => {
                 self.usage_stats = Some(usage::Stats::from_session_stats(data));
                 if let Some(model) = &self.model {
-                    self.compaction_reserve =
-                        usage::compaction_reserve(&self.workspace, &model.provider, &model.id);
+                    self.compaction_reserve = usage::compaction_reserve(
+                        &self.workspace,
+                        &self.installation.launch,
+                        &model.provider,
+                        &model.id,
+                    );
                 }
                 if !std::mem::take(&mut self.stats_notice) {
                     return;

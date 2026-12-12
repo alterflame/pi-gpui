@@ -75,13 +75,10 @@ pub fn check(installation: &Installation) -> Updates {
 
 /// Runs `pi update <args>` and returns its output. Blocking.
 pub fn run(installation: &Installation, args: &[&str]) -> Result<String, String> {
-    let output = pi::command(&installation.executable)
+    let output = installation
+        .command()
         .arg("update")
         .args(args)
-        .env(
-            "PATH",
-            pi::path_with_executable_dir(&installation.executable),
-        )
         .output()
         .map_err(|error| t!("pi-could-not-run-pi", error = error))?;
     let text = format!(
@@ -103,14 +100,7 @@ pub fn run(installation: &Installation, args: &[&str]) -> Result<String, String>
 
 /// `(source, install path)` pairs from `pi list`.
 fn installed_packages(installation: &Installation) -> Vec<(String, PathBuf)> {
-    let Ok(output) = pi::command(&installation.executable)
-        .arg("list")
-        .env(
-            "PATH",
-            pi::path_with_executable_dir(&installation.executable),
-        )
-        .output()
-    else {
+    let Ok(output) = installation.command().arg("list").output() else {
         return Vec::new();
     };
     parse_list(&String::from_utf8_lossy(&output.stdout))

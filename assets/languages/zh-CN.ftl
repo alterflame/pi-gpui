@@ -20,6 +20,7 @@ menu-quit = 退出 Pi GPUI
 menu-file = 文件
 menu-new-session = 新建会话
 menu-close-session = 关闭会话
+menu-reload-sessions = 重新加载项目的会话
 menu-reload-all-sessions = 重新加载所有会话
 menu-add-project = 添加项目…
 menu-search-sessions = 搜索会话…
@@ -50,7 +51,6 @@ titlebar-ready = 就绪
 titlebar-stopped = 已停止
 titlebar-settings = 设置
 titlebar-search = 搜索
-titlebar-reload = 重新加载所有已打开的会话
 titlebar-session-tree = 会话树
 titlebar-collapse-step-details = 折叠步骤详情
 titlebar-expand-step-details = 展开步骤详情
@@ -95,6 +95,7 @@ hub-hide-panel = 隐藏面板
 hub-check-for-updates = 检查更新
 hub-about = 关于 Pi GPUI
 hub-quit = 退出
+hub-reload-project = 重新加载这个项目的会话
 hub-remove-while-running = 正在运行：请先停止
 hub-remove-project = 从列表中移除
 hub-hide-hidden-sessions = 收起已隐藏的会话
@@ -627,6 +628,8 @@ pi-not-found = 找不到 pi。请安装 pi，或在 PI_EXECUTABLE 中设置它�
 pi-version-unreadable = 无法读取 { $program } 的版本：{ $details }
 pi-too-old = 已安装的 pi { $version }（{ $program }）太旧：本应用需要 pi { $needed } 或更高版本。请更新 pi，然后重新打开应用。
 pi-too-new = 已安装的 pi { $version }（{ $program }）是新的大版本：本应用支持 pi { $major }.x。请检查应用更新。
+# A setup names a pi that is not there.
+pi-no-such-file = 没有这个文件
 pi-could-not-run-pi = 无法运行 pi：{ $error }
 pi-update-failed = pi update 失败
 pi-unexpected-output = 意外的输出 `{ $output }`
@@ -695,3 +698,34 @@ limit-weekly = 每周限额
 limit-daily = 每日限额
 limit-hours = { $hours } 小时限额
 limit-minutes = { $minutes } 分钟限额
+
+## pi setups: a pi of its own for a project
+
+setups-not-a-list = "pi_setups" 必须是配置列表。
+setups-no-name = "pi_setups" 中的第 { $number } 个配置没有 "name"，已跳过。
+setups-duplicate = 有两个名为“{ $name }”的配置；已跳过第二个。
+setups-project-twice = { $project } 同时列在配置“{ $first }”和“{ $second }”中；它使用“{ $first }”。
+# pi is working in these projects, so their sessions were not restarted.
+setups-reload-to-apply = 这些项目的 pi 配置已更改：{ $projects }。请在 pi 完成后重新加载项目的会话（⌘⇧R），它们才会用上。
+# The section of Settings.
+setups-title = pi 配置
+setups-about = 配置决定 pi 如何为其项目运行：使用哪个 pi，以及哪个代理文件夹（含各自的账号、设置和扩展）。不在任何配置中的项目使用默认的 pi。pi 的环境变量和参数在 settings.json 中设置。
+# The pi found on the system, with its own agent folder.
+setups-default = 默认
+# The menu of a project in the sidebar.
+setups-menu-title = 此项目运行于
+setups-manage = 管理配置…
+setups-new = 新建配置
+# The name a new setup gets.
+setups-new-name = 配置 { $number }
+setups-remove = 删除配置
+setups-field-name = 名称
+setups-field-agent-dir = 代理文件夹
+setups-field-pi = pi
+# Shown in the empty pi field of a setup.
+setups-field-pi-placeholder = 系统中找到的 pi
+setups-projects = { $count } 个项目
+# A setup also sets environment variables and arguments in settings.json.
+setups-extras = 变量：{ $variables }，参数：{ $arguments }
+# Above the list of model providers: whose accounts they are.
+setups-providers-of = 账号所属配置

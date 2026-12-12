@@ -4,13 +4,15 @@
 //! all edit it. The Settings page rewrites only the value it changes and
 //! keeps everything else, comments included.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, Global, SharedString, Task};
 use serde_json::Value;
 
+use crate::pi::Launch;
 use crate::platform;
+use crate::setups::{PiSetup, SetupKey};
 use crate::ui::Theme;
 use crate::ui::pi_gui_theme;
 use crate::ui::user_theme::{self, UserTheme};
@@ -75,6 +77,10 @@ pub struct Settings {
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
+    /// How pi runs for the projects that do not use the default pi.
+    pub pi_setups: Vec<PiSetup>,
+    /// What is wrong with entries of `pi_setups`.
+    pub pi_setup_problems: Vec<String>,
 }
 
 impl Default for Settings {
@@ -88,6 +94,8 @@ impl Default for Settings {
             buffer_font_family: DEFAULT_BUFFER_FONT.into(),
             buffer_font_size: 12.,
             plugin_values: serde_json::Map::new(),
+            pi_setups: Vec::new(),
+            pi_setup_problems: Vec::new(),
         }
     }
 }
@@ -103,6 +111,7 @@ impl Settings {
     /// in one setting does not reset the others.
     fn from_json(value: &Value) -> Self {
         let defaults = Self::default();
+        let (pi_setups, pi_setup_problems) = crate::setups::parse(&value["pi_setups"]);
         let text = |key: &str, fallback: SharedString| {
             value[key]
                 .as_str()
@@ -145,7 +154,22 @@ impl Settings {
                 .filter(|(key, _)| key.contains('.'))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
+            pi_setups,
+            pi_setup_problems,
         }
+    }
+
+    /// The setup `project` runs on: its name, or `None` for the default one.
+    pub fn setup_key(&self, project: &Path) -> SetupKey {
+        crate::setups::of_project(&self.pi_setups, project).map(|setup| setup.name.clone())
+    }
+
+    /// How the setup `key` runs pi. A setup that is gone from the file runs
+    /// as the default one.
+    pub fn launch(&self, key: &SetupKey) -> Launch {
+        crate::setups::named(&self.pi_setups, key)
+            .map(|setup| setup.launch.clone())
+            .unwrap_or_default()
     }
 
     /// Line height for transcript text.
@@ -370,6 +394,14 @@ fn reload_if_changed(cx: &mut App) {
                     cx.global_mut::<crate::i18n::UserLanguages>()
                         .apply(&settings.language);
                 }
+                // Sessions are also looked for where each setup keeps them.
+                crate::sessions::set_setup_launches(
+                    settings
+                        .pi_setups
+                        .iter()
+                        .map(|setup| setup.launch.clone())
+                        .collect(),
+                );
                 cx.set_global(settings);
                 if theme_changed {
                     apply_theme(cx);

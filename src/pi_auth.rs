@@ -15,7 +15,7 @@ use std::time::Duration;
 use futures::channel::mpsc;
 use serde_json::Value;
 
-use crate::pi::{self, Installation};
+use crate::pi::Installation;
 
 /// Not a provider: asking pi to log in to it makes pi list the real ones.
 const NO_PROVIDER: &str = "__pi-gpui__";
@@ -37,12 +37,7 @@ pub struct ProviderStatus {
 }
 
 fn command(installation: &Installation) -> Command {
-    let mut command = pi::command(&installation.executable);
-    command.env(
-        "PATH",
-        pi::path_with_executable_dir(&installation.executable),
-    );
-    command
+    installation.command()
 }
 
 /// The providers pi can log in to, with their state. Blocking: runs pi
@@ -180,12 +175,14 @@ impl LoginProcess {
         if api_key {
             args.push("--api-key".into());
         }
-        let path = pi::path_with_executable_dir(&installation.executable);
-        let env = [
-            ("PATH", path),
-            ("TERM", OsString::from("xterm-256color")),
-            ("NO_COLOR", OsString::from("1")),
-        ];
+        // The setup's agent directory decides where the credentials go.
+        let environment = installation.environment();
+        let mut env: Vec<(&str, OsString)> = environment
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect();
+        env.push(("TERM", OsString::from("xterm-256color")));
+        env.push(("NO_COLOR", OsString::from("1")));
         let crate::pty::Pty {
             input,
             reader,

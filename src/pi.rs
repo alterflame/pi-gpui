@@ -113,15 +113,80 @@ pub fn compatibility_json() -> String {
     .to_string()
 }
 
+/// How a setup runs pi (see `setups.rs`). Empty for the default setup: the
+/// pi found on the system, with its own agent directory.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    /// The pi to run instead of the one found on the system.
+    pub executable: Option<PathBuf>,
+    /// pi's config directory (accounts, settings, extensions, sessions)
+    /// instead of `~/.pi/agent`.
+    pub agent_dir: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+    /// More arguments for the pi of a session.
+    pub args: Vec<String>,
+}
+
+impl Launch {
+    /// The agent directory pi uses with this launch: the setup's, else the
+    /// one the environment names, else `~/.pi/agent`.
+    pub fn agent_directory(&self) -> Option<PathBuf> {
+        self.agent_dir
+            .clone()
+            .or_else(|| self.variable("PI_CODING_AGENT_DIR").map(PathBuf::from))
+            .or_else(|| crate::sessions::home_directory().map(|home| home.join(".pi/agent")))
+    }
+
+    /// A variable as pi will see it: the setup's own, else the app's.
+    pub fn variable(&self, name: &str) -> Option<OsString> {
+        self.env
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| OsString::from(value))
+            .or_else(|| std::env::var_os(name))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Installation {
     pub executable: PathBuf,
     pub version: Version,
+    pub launch: Launch,
 }
 
 impl Installation {
     pub fn is_untested(&self) -> bool {
         is_untested(self.version)
+    }
+
+    /// pi as this setup runs it: its `PATH`, agent directory and variables.
+    /// Every pi the app starts for the setup goes through here.
+    pub fn command(&self) -> Command {
+        let mut command = command(&self.executable);
+        for (name, value) in self.environment() {
+            command.env(name, value);
+        }
+        command
+    }
+
+    /// The variables `command` sets, for the places that start pi another
+    /// way (the login runs in a pseudo-terminal).
+    pub fn environment(&self) -> Vec<(String, OsString)> {
+        let mut environment = vec![(
+            "PATH".to_string(),
+            path_with_executable_dir(&self.executable),
+        )];
+        // The variable, not `--agent-dir`: every supported pi reads it.
+        if let Some(agent_dir) = &self.launch.agent_dir {
+            environment.push(("PI_CODING_AGENT_DIR".to_string(), agent_dir.into()));
+        }
+        environment.extend(
+            self.launch
+                .env
+                .iter()
+                .map(|(name, value)| (name.clone(), OsString::from(value))),
+        );
+        environment
     }
 }
 
@@ -133,7 +198,8 @@ pub enum CheckError {
         details: String,
     },
     Unsupported {
-        installation: Installation,
+        // Boxed: an installation is large, and the error travels in a `Result`.
+        installation: Box<Installation>,
     },
 }
 
@@ -173,15 +239,25 @@ impl fmt::Display for CheckError {
 /// them (or refuses the ones it cannot escape), so a folder called `R&D` in a
 /// session path is not read as a second command. A hand-written `cmd /c`
 /// would get the plain quoting, which `cmd.exe` does not follow.
-pub fn command(executable: &Path) -> Command {
+fn command(executable: &Path) -> Command {
     let mut command = Command::new(executable);
     crate::platform::hide_console(&mut command);
     command
 }
 
 /// Finds pi, reads its version and checks that the app supports it.
-pub fn check_installation() -> Result<Installation, CheckError> {
-    let executable = discover().ok_or(CheckError::NotFound)?;
+pub fn check_installation(launch: &Launch) -> Result<Installation, CheckError> {
+    let executable = match &launch.executable {
+        // A setup names its pi; a wrong path is its own mistake to show.
+        Some(executable) if executable.is_file() => executable.clone(),
+        Some(executable) => {
+            return Err(CheckError::VersionUnreadable {
+                executable: executable.clone(),
+                details: t!("pi-no-such-file"),
+            });
+        }
+        None => discover().ok_or(CheckError::NotFound)?,
+    };
     remember_node_directory(&executable);
     let mut version_command = command(&executable);
     let output = run_with_timeout(
@@ -203,11 +279,14 @@ pub fn check_installation() -> Result<Installation, CheckError> {
     let installation = Installation {
         executable,
         version,
+        launch: launch.clone(),
     };
     if supports(installation.version) {
         Ok(installation)
     } else {
-        Err(CheckError::Unsupported { installation })
+        Err(CheckError::Unsupported {
+            installation: Box::new(installation),
+        })
     }
 }
 
@@ -482,7 +561,7 @@ pub fn spawn_pi(
     session: Option<&Path>,
     extensions: &[PathBuf],
 ) -> std::io::Result<(JsonlProcess, mpsc::Receiver<JsonlMessage>)> {
-    let mut command = command(&installation.executable);
+    let mut command = installation.command();
     command.args(["--mode", "rpc"]);
     if let Some(bridge) = bridge_extension() {
         command.arg("--extension").arg(bridge);
@@ -494,9 +573,9 @@ pub fn spawn_pi(
     if let Some(session) = session {
         command.arg("--session").arg(session);
     }
-    command
-        .current_dir(workspace)
-        .env("PATH", path_with_executable_dir(&installation.executable));
+    // The setup's own arguments last, so they can add to ours.
+    command.args(&installation.launch.args);
+    command.current_dir(workspace);
     JsonlProcess::spawn(&mut command)
 }
 

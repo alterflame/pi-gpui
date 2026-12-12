@@ -67,7 +67,8 @@ impl HubView {
     }
 
     fn refresh_providers(&mut self, cx: &mut Context<Self>) {
-        let InstallationState::Ready(installation) = &self.installation else {
+        let InstallationState::Ready(installation) = self.installation_of(&self.providers_setup)
+        else {
             if let Some(providers) = &mut self.providers {
                 providers.list = Some(Err(t!("login-pi-is-not-ready-yet")));
             }
@@ -119,7 +120,8 @@ impl HubView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let InstallationState::Ready(installation) = &self.installation else {
+        let InstallationState::Ready(installation) = self.installation_of(&self.providers_setup)
+        else {
             return;
         };
         let installation = installation.clone();
@@ -214,7 +216,12 @@ impl HubView {
     /// Credentials changed: list again, and restart idle sessions so their
     /// pi reads them (a running pi keeps the credentials it started with).
     fn login_finished(&mut self, provider: &str, cx: &mut Context<Self>) {
-        let chats = self.open_chats();
+        // Only the projects of this setup read these credentials.
+        let projects = self.projects_on(&self.providers_setup, cx);
+        let chats: Vec<_> = projects
+            .iter()
+            .flat_map(|project| self.chats_of(Some(project)))
+            .collect();
         let running = chats
             .iter()
             .filter(|chat| chat.read(cx).is_running())
@@ -222,7 +229,7 @@ impl HubView {
         let message = if chats.is_empty() {
             t!("login-done", provider = provider)
         } else if running == 0 {
-            self.restart_sessions(cx);
+            self.restart_projects(projects, cx);
             t!("login-done-reloaded", provider = provider)
         } else {
             t!("login-done-reload-later", provider = provider)
@@ -280,7 +287,8 @@ impl HubView {
     }
 
     fn logout(&mut self, provider: String, cx: &mut Context<Self>) {
-        let InstallationState::Ready(installation) = &self.installation else {
+        let InstallationState::Ready(installation) = self.installation_of(&self.providers_setup)
+        else {
             return;
         };
         let installation = installation.clone();

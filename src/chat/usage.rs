@@ -131,7 +131,12 @@ pub(super) fn now_ms() -> u64 {
 /// `None` when automatic compaction is off. Mirrors pi's settings lookup:
 /// the project file overrides the global one; `modelOverrides` apply per
 /// `provider/model`.
-pub(super) fn compaction_reserve(workspace: &Path, provider: &str, model: &str) -> Option<u64> {
+pub(super) fn compaction_reserve(
+    workspace: &Path,
+    launch: &crate::pi::Launch,
+    provider: &str,
+    model: &str,
+) -> Option<u64> {
     let read = |path: PathBuf| -> Value {
         std::fs::read(path)
             .ok()
@@ -139,9 +144,7 @@ pub(super) fn compaction_reserve(workspace: &Path, provider: &str, model: &str) 
             .map(|settings| settings["compaction"].clone())
             .unwrap_or(Value::Null)
     };
-    let agent_dir = std::env::var_os("PI_CODING_AGENT_DIR")
-        .map(PathBuf::from)
-        .or_else(|| crate::sessions::home_directory().map(|home| home.join(".pi/agent")));
+    let agent_dir = launch.agent_directory();
     let global = agent_dir.map_or(Value::Null, |dir| read(dir.join("settings.json")));
     let project = read(workspace.join(".pi/settings.json"));
     let layers = [&project, &global];
@@ -264,14 +267,23 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        assert_eq!(compaction_reserve(&workspace, "a", "big"), Some(400_000));
-        assert_eq!(compaction_reserve(&workspace, "a", "small"), Some(50_000));
+        assert_eq!(
+            compaction_reserve(&workspace, &Default::default(), "a", "big"),
+            Some(400_000)
+        );
+        assert_eq!(
+            compaction_reserve(&workspace, &Default::default(), "a", "small"),
+            Some(50_000)
+        );
         std::fs::write(
             workspace.join(".pi/settings.json"),
             json!({ "compaction": { "enabled": false } }).to_string(),
         )
         .unwrap();
-        assert_eq!(compaction_reserve(&workspace, "a", "big"), None);
+        assert_eq!(
+            compaction_reserve(&workspace, &Default::default(), "a", "big"),
+            None
+        );
         let _ = std::fs::remove_dir_all(&workspace);
     }
 }

@@ -20,6 +20,7 @@ menu-quit = Zakończ Pi GPUI
 menu-file = Plik
 menu-new-session = Nowa sesja
 menu-close-session = Zamknij sesję
+menu-reload-sessions = Przeładuj sesje projektu
 menu-reload-all-sessions = Przeładuj wszystkie sesje
 menu-add-project = Dodaj projekt…
 menu-search-sessions = Szukaj w sesjach…
@@ -50,7 +51,6 @@ titlebar-ready = Gotowe
 titlebar-stopped = Zatrzymano
 titlebar-settings = Ustawienia
 titlebar-search = Szukaj
-titlebar-reload = Przeładuj wszystkie otwarte sesje
 titlebar-session-tree = Drzewo sesji
 titlebar-collapse-step-details = Zwiń szczegóły kroków
 titlebar-expand-step-details = Rozwiń szczegóły kroków
@@ -95,6 +95,7 @@ hub-hide-panel = Ukryj panel
 hub-check-for-updates = Sprawdź uaktualnienia
 hub-about = Informacje o Pi GPUI
 hub-quit = Zakończ
+hub-reload-project = Przeładuj sesje tego projektu
 hub-remove-while-running = Trwa praca: najpierw ją zatrzymaj
 hub-remove-project = Usuń z listy
 hub-hide-hidden-sessions = Schowaj ukryte sesje
@@ -682,6 +683,8 @@ pi-not-found = Nie znaleziono pi. Zainstaluj pi albo ustaw jego ścieżkę w PI_
 pi-version-unreadable = Nie udało się odczytać wersji { $program }: { $details }
 pi-too-old = Zainstalowany pi { $version } ({ $program }) jest za stary: aplikacja wymaga pi { $needed } lub nowszego. Uaktualnij pi i otwórz aplikację ponownie.
 pi-too-new = Zainstalowany pi { $version } ({ $program }) to nowa wersja główna: aplikacja obsługuje pi { $major }.x. Sprawdź uaktualnienia aplikacji.
+# A setup names a pi that is not there.
+pi-no-such-file = nie ma takiego pliku
 pi-could-not-run-pi = nie udało się uruchomić pi: { $error }
 pi-update-failed = pi update nie powiódł się
 pi-unexpected-output = nieoczekiwany wynik `{ $output }`
@@ -763,3 +766,38 @@ limit-weekly = limit tygodniowy
 limit-daily = limit dzienny
 limit-hours = limit { $hours }-godzinny
 limit-minutes = limit { $minutes }-minutowy
+
+## pi setups: a pi of its own for a project
+
+setups-not-a-list = "pi_setups" musi być listą konfiguracji.
+setups-no-name = Konfiguracja { $number } w "pi_setups" nie ma "name" i została pominięta.
+setups-duplicate = Są dwie konfiguracje o nazwie „{ $name }”; druga została pominięta.
+setups-project-twice = { $project } jest w konfiguracjach „{ $first }” i „{ $second }”; działa na „{ $first }”.
+# pi is working in these projects, so their sessions were not restarted.
+setups-reload-to-apply = Konfiguracja pi zmieniła się dla: { $projects }. Przeładuj sesje projektu (⌘⇧R), gdy pi skończy, żeby z niej korzystały.
+# The section of Settings.
+setups-title = Konfiguracje pi
+setups-about = Konfiguracja określa, jak pi działa dla jej projektów: który pi i który folder agenta z własnymi kontami, ustawieniami i rozszerzeniami. Projekt, którego nie ma w żadnej konfiguracji, działa na domyślnym pi. Zmienne i argumenty dla pi ustawia się w settings.json.
+# The pi found on the system, with its own agent folder.
+setups-default = Domyślna
+# The menu of a project in the sidebar.
+setups-menu-title = Na czym działa projekt
+setups-manage = Zarządzaj konfiguracjami…
+setups-new = Nowa konfiguracja
+# The name a new setup gets.
+setups-new-name = Konfiguracja { $number }
+setups-remove = Usuń konfigurację
+setups-field-name = Nazwa
+setups-field-agent-dir = Folder agenta
+setups-field-pi = pi
+# Shown in the empty pi field of a setup.
+setups-field-pi-placeholder = pi znaleziony w systemie
+setups-projects = { $count ->
+    [one] { $count } projekt
+    [few] { $count } projekty
+   *[many] { $count } projektów
+}
+# A setup also sets environment variables and arguments in settings.json.
+setups-extras = Zmienne: { $variables }, argumenty: { $arguments }
+# Above the list of model providers: whose accounts they are.
+setups-providers-of = Konta konfiguracji

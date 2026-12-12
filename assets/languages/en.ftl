@@ -31,6 +31,7 @@ menu-quit = Quit Pi GPUI
 menu-file = File
 menu-new-session = New Session
 menu-close-session = Close Session
+menu-reload-sessions = Reload Project Sessions
 menu-reload-all-sessions = Reload All Sessions
 menu-add-project = Add Project…
 menu-search-sessions = Search Sessions…
@@ -61,7 +62,6 @@ titlebar-ready = Ready
 titlebar-stopped = Stopped
 titlebar-settings = Settings
 titlebar-search = Search
-titlebar-reload = Reload all open sessions
 titlebar-session-tree = Session tree
 titlebar-collapse-step-details = Collapse step details
 titlebar-expand-step-details = Expand step details
@@ -106,6 +106,7 @@ hub-hide-panel = Hide panel
 hub-check-for-updates = Check for Updates
 hub-about = About Pi GPUI
 hub-quit = Quit
+hub-reload-project = Reload the sessions of this project
 hub-remove-while-running = Work is running: stop it first
 hub-remove-project = Remove from list
 hub-hide-hidden-sessions = Hide hidden sessions
@@ -682,6 +683,8 @@ pi-not-found = pi was not found. Install pi or set its path in PI_EXECUTABLE.
 pi-version-unreadable = Could not read the version of { $program }: { $details }
 pi-too-old = Installed pi { $version } ({ $program }) is too old: this app needs pi { $needed } or newer. Update pi, then reopen the app.
 pi-too-new = Installed pi { $version } ({ $program }) is a new major version: this app supports pi { $major }.x. Check for app updates.
+# A setup names a pi that is not there.
+pi-no-such-file = there is no such file
 pi-could-not-run-pi = could not run pi: { $error }
 pi-update-failed = pi update failed
 pi-unexpected-output = unexpected output `{ $output }`
@@ -763,3 +766,37 @@ limit-weekly = weekly limit
 limit-daily = daily limit
 limit-hours = { $hours }-hour limit
 limit-minutes = { $minutes }-minute limit
+
+## pi setups: a pi of its own for a project
+
+setups-not-a-list = "pi_setups" must be a list of setups.
+setups-no-name = Setup { $number } in "pi_setups" has no "name" and was left out.
+setups-duplicate = There are two setups named "{ $name }"; the second was left out.
+setups-project-twice = { $project } is listed in the setups "{ $first }" and "{ $second }"; it runs on "{ $first }".
+# pi is working in these projects, so their sessions were not restarted.
+setups-reload-to-apply = The pi setup changed for { $projects }. Reload its sessions (⌘⇧R) when pi is done, so they use it.
+# The section of Settings.
+setups-title = pi setups
+setups-about = A setup says how pi runs for its projects: which pi, and which agent folder with its own accounts, settings and extensions. A project that is in no setup runs on the default pi. Variables and arguments for pi are set in settings.json.
+# The pi found on the system, with its own agent folder.
+setups-default = Default
+# The menu of a project in the sidebar.
+setups-menu-title = Run this project on
+setups-manage = Manage setups…
+setups-new = New setup
+# The name a new setup gets.
+setups-new-name = Setup { $number }
+setups-remove = Remove setup
+setups-field-name = Name
+setups-field-agent-dir = Agent folder
+setups-field-pi = pi
+# Shown in the empty pi field of a setup.
+setups-field-pi-placeholder = The pi found on the system
+setups-projects = { $count ->
+    [one] { $count } project
+   *[other] { $count } projects
+}
+# A setup also sets environment variables and arguments in settings.json.
+setups-extras = Variables: { $variables }, arguments: { $arguments }
+# Above the list of model providers: whose accounts they are.
+setups-providers-of = Accounts of
