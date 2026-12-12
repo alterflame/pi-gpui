@@ -664,7 +664,9 @@ piup-update = Обновить
 piup-extension-updates = Обновления расширений
 # After an update. { $label } is one of the "Updating …" texts above.
 piup-done = { $label }: готово.
-piup-done-reload = { $label }: готово. Открытые сессии останутся на прежней версии, пока вы их не перезагрузите (⌘⇧R).
+piup-done-reloaded = { $label }: готово. Открытые сессии перезагружены.
+# Some sessions were reloaded; these were not, because pi is working in them.
+piup-done-reload = { $label }: готово. Сессии, в которых работает pi, останутся на прежней версии, пока вы их не перезагрузите (⌘⇧R).
 piup-failed = { $label }: ошибка: { $error }
 # In the title bar, when extensions have updates.
 piup-extensions = { $count ->

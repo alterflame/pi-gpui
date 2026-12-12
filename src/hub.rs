@@ -785,7 +785,7 @@ impl HubView {
             })
             .map(|entry| entry.path.clone())
             .collect();
-        self.restart_projects(projects, cx);
+        self.restart_projects(projects, true, cx);
     }
 
     /// The projects that run on the setup `key`.
@@ -797,7 +797,10 @@ impl HubView {
             .collect()
     }
 
-    fn restart_projects(&mut self, projects: Vec<PathBuf>, cx: &mut Context<Self>) {
+    /// Restarts the open sessions of `projects` once their pi is checked.
+    /// `announce` says how many restarted; callers with a message of their
+    /// own pass false, so it is not replaced.
+    fn restart_projects(&mut self, projects: Vec<PathBuf>, announce: bool, cx: &mut Context<Self>) {
         let mut by_setup: Vec<(SetupKey, Vec<PathBuf>)> = Vec::new();
         for entry in &self.workspaces {
             if entry.chats.is_empty() || !projects.contains(&entry.path) {
@@ -837,8 +840,10 @@ impl HubView {
                             for chat in &chats {
                                 chat.update(cx, |chat, cx| chat.restart(installation.clone(), cx));
                             }
-                            this.notice =
-                                Some((t!("hub-reloaded", count = chats.len()), Color::Default));
+                            if announce {
+                                this.notice =
+                                    Some((t!("hub-reloaded", count = chats.len()), Color::Default));
+                            }
                             this.check_pi_updates(&key, cx);
                         }
                         Err(error) => {
@@ -902,7 +907,8 @@ impl HubView {
             }
         }
         if !moved.is_empty() {
-            self.restart_projects(moved, cx);
+            // The notice about busy projects stays.
+            self.restart_projects(moved, busy.is_empty(), cx);
         }
         if !busy.is_empty() {
             self.notice = Some((
@@ -4698,8 +4704,9 @@ impl HubView {
         }
     }
 
-    /// Runs `pi update <args>` and reports back. Open sessions keep the pi
-    /// and extensions they started with until they are reopened.
+    /// Runs `pi update <args>` for the setup in view and reports back. The
+    /// idle open sessions of its projects restart on the update; those where
+    /// pi is working keep what they started with until they are reloaded.
     fn run_pi_update(&mut self, label: String, args: Vec<String>, cx: &mut Context<Self>) {
         let key = self.viewed_setup(cx);
         let InstallationState::Ready(installation) = self.installation_of(&key) else {
@@ -4722,10 +4729,21 @@ impl HubView {
             this.update(cx, |this, cx| {
                 this.pi_updating = None;
                 // Only the sessions of this setup run the pi that was updated.
-                let open_sessions = this
-                    .projects_on(&key, cx)
-                    .iter()
-                    .any(|project| !this.chats_of(Some(project)).is_empty());
+                // Idle ones restart on it; where pi is working it is left be.
+                let (mut idle, mut busy) = (Vec::new(), false);
+                for entry in &this.workspaces {
+                    if entry.chats.is_empty() || this.setup_key(&entry.path, cx) != key {
+                        continue;
+                    }
+                    if entry.has_running_chat(cx) {
+                        busy = true;
+                    } else {
+                        idle.push(entry.path.clone());
+                    }
+                }
+                if result.is_err() {
+                    idle.clear();
+                }
                 if let Some(updates) = this
                     .setups
                     .get_mut(&key)
@@ -4743,8 +4761,9 @@ impl HubView {
                     }
                 }
                 this.notice = Some(match result {
-                    Ok(_) if open_sessions => {
-                        (t!("piup-done-reload", label = label), Color::Default)
+                    Ok(_) if busy => (t!("piup-done-reload", label = label), Color::Default),
+                    Ok(_) if !idle.is_empty() => {
+                        (t!("piup-done-reloaded", label = label), Color::Default)
                     }
                     Ok(_) => (t!("piup-done", label = label), Color::Default),
                     Err(error) => (
@@ -4752,7 +4771,10 @@ impl HubView {
                         Color::Warning,
                     ),
                 });
-                if updates_pi {
+                if !idle.is_empty() {
+                    // Checks this pi again and then looks for updates.
+                    this.restart_projects(idle, false, cx);
+                } else if updates_pi {
                     // The version gate runs again and then looks for updates.
                     this.check_setup(key, cx);
                 } else {

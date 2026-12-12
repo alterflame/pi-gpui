@@ -615,7 +615,9 @@ piup-update = 更新
 piup-extension-updates = 扩展更新
 # After an update. { $label } is one of the "Updating …" texts above.
 piup-done = { $label }：完成。
-piup-done-reload = { $label }：完成。已打开的会话在重新加载（⌘⇧R）之前仍使用旧版本。
+piup-done-reloaded = { $label }：完成。已重新加载打开的会话。
+# Some sessions were reloaded; these were not, because pi is working in them.
+piup-done-reload = { $label }：完成。pi 正在工作的会话在重新加载（⌘⇧R）之前仍使用旧版本。
 piup-failed = { $label }失败：{ $error }
 # In the title bar, when extensions have updates.
 piup-extensions = { $count } 个扩展

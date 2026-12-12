@@ -229,7 +229,7 @@ impl HubView {
         let message = if chats.is_empty() {
             t!("login-done", provider = provider)
         } else if running == 0 {
-            self.restart_projects(projects, cx);
+            self.restart_projects(projects, true, cx);
             t!("login-done-reloaded", provider = provider)
         } else {
             t!("login-done-reload-later", provider = provider)
