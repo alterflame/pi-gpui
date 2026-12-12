@@ -623,11 +623,7 @@ pub fn strip_jsonc(text: &str) -> String {
             }
             (b',', _) => {
                 // A trailing comma: the next meaningful character closes.
-                let mut next = index + 1;
-                while next < bytes.len() && bytes[next].is_ascii_whitespace() {
-                    next += 1;
-                }
-                let closes = matches!(bytes.get(next), Some(b'}') | Some(b']'));
+                let closes = matches!(next_meaningful(bytes, index + 1), Some(b'}' | b']'));
                 out.push(if closes { b' ' } else { b',' });
                 index += 1;
             }
@@ -638,6 +634,31 @@ pub fn strip_jsonc(text: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+/// The first character from `index` on that is neither white space nor in a
+/// comment, so a trailing comma before a comment is still seen as trailing.
+fn next_meaningful(bytes: &[u8], mut index: usize) -> Option<u8> {
+    loop {
+        match (bytes.get(index)?, bytes.get(index + 1)) {
+            (byte, _) if byte.is_ascii_whitespace() => index += 1,
+            (b'/', Some(b'/')) => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            (b'/', Some(b'*')) => {
+                index += 2;
+                while index < bytes.len()
+                    && !(bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/'))
+                {
+                    index += 1;
+                }
+                index += 2;
+            }
+            (byte, _) => return Some(*byte),
+        }
+    }
 }
 
 /// Replaces the value of a top-level `key` in a JSONC document, or adds the
@@ -838,6 +859,36 @@ mod tests {
         let sized = set_top_level_value(&updated, "agent_font_size", &json!(16));
         assert_eq!(parse(&sized).unwrap().agent_font_size, 16.);
         assert_eq!(sized.len(), updated.len());
+    }
+
+    /// Whether versions up to 0.2.24 can read `text`: they took a comma for
+    /// a trailing one only when nothing but white space came before the
+    /// closing bracket, so the app must not write one before a comment.
+    fn readable_by_0_2_24(text: &str) -> bool {
+        let stripped = strip_jsonc(text);
+        // Commas that the parser drops, and not those inside line comments.
+        let dropped = |index: usize| {
+            let line = text[..index].rfind('\n').map_or(0, |end| end + 1);
+            let in_comment = text[line..index]
+                .match_indices("//")
+                .any(|(start, _)| stripped.as_bytes()[line + start] == b' ');
+            stripped.as_bytes()[index] == b' ' && !in_comment
+        };
+        (0..text.len())
+            .filter(|index| text.as_bytes()[*index] == b',' && dropped(*index))
+            .all(|index| {
+                matches!(
+                    text[index + 1..].trim_start().as_bytes().first(),
+                    Some(b'}' | b']')
+                )
+            })
+    }
+
+    #[test]
+    fn a_trailing_comma_before_a_comment_is_read() {
+        let text = "{\n  \"theme\": \"Nord\",\n  // more later\n  /* or not */\n}\n";
+        assert_eq!(parse(text).unwrap().theme, "Nord");
+        assert!(!readable_by_0_2_24(text));
     }
 
     #[test]
