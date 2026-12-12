@@ -673,14 +673,20 @@ fn set_top_level_value(text: &str, key: &str, value: &Value) -> String {
     let Some(close) = stripped.rfind('}') else {
         return format!("{{\n  \"{key}\": {rendered}\n}}\n");
     };
-    let before = stripped[..close].trim_end();
-    let needs_comma = !before.ends_with('{') && !before.ends_with(',');
-    let insert_at = before.len();
+    let mut insert_at = stripped[..close].trim_end().len();
+    // The stripped copy has a trailing comma as a space; it stays.
+    if text.as_bytes().get(insert_at) == Some(&b',') {
+        insert_at += 1;
+    }
+    let needs_comma = !text[..insert_at].ends_with(['{', ',']);
+    // Right after the last value, so comments before the closing brace
+    // stay. No trailing comma: versions up to 0.2.24 cannot read one that
+    // is followed by a comment.
     format!(
-        "{}{}\n  \"{key}\": {rendered},\n{}",
+        "{}{}\n  \"{key}\": {rendered}{}",
         &text[..insert_at],
         if needs_comma { "," } else { "" },
-        &text[close..]
+        &text[insert_at..]
     )
 }
 
@@ -889,6 +895,23 @@ mod tests {
         let text = "{\n  \"theme\": \"Nord\",\n  // more later\n  /* or not */\n}\n";
         assert_eq!(parse(text).unwrap().theme, "Nord");
         assert!(!readable_by_0_2_24(text));
+    }
+
+    #[test]
+    fn adding_a_key_keeps_the_comments_before_the_closing_brace() {
+        for text in [
+            "{\n  \"theme\": \"Nord\"\n  // my note\n}\n",
+            "{\n  \"theme\": \"Nord\",\n  // my note\n}\n",
+        ] {
+            let added = set_top_level_value(text, "language", &json!("uk"));
+            assert!(added.contains("// my note"), "{added}");
+            assert!(readable_by_0_2_24(&added), "{added}");
+            let settings = parse(&added).unwrap();
+            assert_eq!(
+                (settings.theme.as_str(), settings.language.as_str()),
+                ("Nord", "uk")
+            );
+        }
     }
 
     #[test]
