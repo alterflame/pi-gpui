@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, ElementId, Pixels, Point, SharedString, anchored, deferred, div, px,
+    AnyElement, App, Context, ElementId, Pixels, Point, SharedString, anchored, deferred, div, px,
 };
 
 use super::{HubView, InstallationState, OpenSettings, SETTINGS_FIELD_CONTEXT};
@@ -19,6 +19,26 @@ const FIELDS: [&str; 3] = ["name", "agent_dir", "executable"];
 
 fn field_key(setup: &str, field: &str) -> String {
     format!("{setup}\n{field}")
+}
+
+/// The name of a setup in a small frame, as the sidebar and its footer show
+/// a setup that is not the default one.
+pub(super) fn setup_tag(name: SharedString, cx: &App) -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(16.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(cx.theme().colors.border_variant)
+        .child(
+            Label::new(name)
+                .size(LabelSize::XSmall)
+                .color(Color::Muted)
+                .truncate(),
+        )
 }
 
 /// The menu of a project in the sidebar.
@@ -57,29 +77,15 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let name = self.setup_key(project, cx)?;
-        let colors = cx.theme().colors.clone();
+        let hover = cx.theme().colors.element_hover;
         let project = project.to_path_buf();
         Some(
-            div()
+            setup_tag(name, cx)
                 .id(ElementId::Name(
                     format!("setup-tag:{}", project.display()).into(),
                 ))
-                .flex_none()
-                .h(px(16.))
-                .px(px(5.))
-                .flex()
-                .items_center()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(colors.border_variant)
                 .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(
-                    Label::new(name)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted)
-                        .truncate(),
-                )
+                .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // The row under the tag would fold the project.
                     cx.stop_propagation();

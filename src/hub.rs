@@ -3594,20 +3594,18 @@ impl HubView {
             .py(px(8.))
             .border_t_1()
             .border_color(colors.border_variant);
-        // Which setup's pi this is, unless it is the default one.
-        let setup_name = self.viewed_setup(cx).map(|name| {
-            Label::new(name)
-                .size(LabelSize::Small)
-                .color(Color::Placeholder)
-                .truncate()
-        });
+        // Which setup's pi this is, unless it is the default one. A line of
+        // its own: next to the version and the update buttons it gets cut.
+        let footer = footer.children(
+            self.viewed_setup(cx)
+                .map(|name| h_flex().child(setups_page::setup_tag(name, cx))),
+        );
         match self.installation(cx) {
             InstallationState::Checking => footer.child(
                 h_flex()
                     .gap(px(6.))
                     .child(Spinner::new().size(IconSize::XSmall))
-                    .child(LoadingLabel::new(t!("setup-checking-pi")).size(LabelSize::Small))
-                    .children(setup_name),
+                    .child(LoadingLabel::new(t!("setup-checking-pi")).size(LabelSize::Small)),
             ),
             InstallationState::Ready(installation) => {
                 let untested = installation.is_untested();
@@ -3616,7 +3614,6 @@ impl HubView {
                     h_flex()
                         .gap(px(6.))
                         .child(self.render_pi_version(installation, untested))
-                        .children(setup_name)
                         .child(div().flex_1())
                         .children(buttons),
                 )
@@ -3644,8 +3641,7 @@ impl HubView {
                     h_flex()
                         .gap(px(6.))
                         .child(Indicator::dot(color))
-                        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
-                        .children(setup_name),
+                        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted)),
                 )
             }
         }
