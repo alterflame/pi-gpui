@@ -45,6 +45,22 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // languages folder.
   "language": "system",
 
+  // pi setups: a pi of its own for some projects, for example one agent
+  // folder (accounts, settings, extensions) per Claude subscription. A
+  // project that is in no setup runs on the default pi. Settings edits the
+  // name, the agent folder and the pi; "env" and "args" are set here.
+  // "pi_setups": [
+  //   { "name": "Work", "agent_dir": "~/.pi/work", "projects": ["~/code/acme"] },
+  //   {
+  //     "name": "Personal",
+  //     "agent_dir": "~/.pi/personal",
+  //     "executable": "/opt/pi/bin/pi",
+  //     "env": { "HTTPS_PROXY": "http://proxy:3128" },
+  //     "args": ["--no-mcp"],
+  //     "projects": ["~/code/blog"]
+  //   }
+  // ],
+
   // Font of the interface. ".SystemUIFont" is the system font.
   "ui_font_family": ".SystemUIFont",
 
@@ -895,6 +911,53 @@ mod tests {
         let text = "{\n  \"theme\": \"Nord\",\n  // more later\n  /* or not */\n}\n";
         assert_eq!(parse(text).unwrap().theme, "Nord");
         assert!(!readable_by_0_2_24(text));
+    }
+
+    #[test]
+    fn other_settings_and_pi_setups_are_written_without_touching_each_other() {
+        let setups =
+            json!([{ "name": "Work", "agent_dir": "~/.pi/work", "projects": ["/code/acme"] }]);
+        // Added to the default file: the comments, the commented-out example
+        // and the other values stay.
+        let added = set_top_level_value(DEFAULT_FILE, "pi_setups", &setups);
+        assert!(added.contains("// \"system\" follows the system"));
+        assert!(added.contains("//   { \"name\": \"Work\", \"agent_dir\": \"~/.pi/work\""));
+        assert!(readable_by_0_2_24(DEFAULT_FILE) && readable_by_0_2_24(&added));
+        let parsed = parse(&added).unwrap();
+        assert_eq!(parsed.pi_setups.len(), 1);
+        assert_eq!(
+            Settings {
+                pi_setups: Vec::new(),
+                ..parsed
+            },
+            Settings::default()
+        );
+
+        // Changing the theme or the language leaves pi_setups byte for byte.
+        let value_of =
+            |text: &str| text[top_level_value_span(text, "pi_setups").unwrap()].to_string();
+        let themed = set_top_level_value(&added, "theme", &json!("Ayu Light"));
+        let translated = set_top_level_value(&themed, "language", &json!("uk"));
+        assert_eq!(value_of(&translated), value_of(&added));
+        assert_eq!(parse(&translated).unwrap().pi_setups, parsed.pi_setups);
+
+        // Changing pi_setups changes nothing outside its value.
+        let span = top_level_value_span(&translated, "pi_setups").unwrap();
+        let moved = set_top_level_value(&translated, "pi_setups", &json!([]));
+        let new_span = top_level_value_span(&moved, "pi_setups").unwrap();
+        assert_eq!(&moved[..new_span.start], &translated[..span.start]);
+        assert_eq!(&moved[new_span.end..], &translated[span.end..]);
+        assert_eq!(&moved[new_span], "[]");
+        assert!(readable_by_0_2_24(&translated) && readable_by_0_2_24(&moved));
+
+        // A file written by hand keeps its own comments too.
+        let text = "{\n  // mine\n  \"pi_setups\": [ /* none yet */ ],\n  \"theme\": \"Nord\" // dark\n}\n";
+        let themed = set_top_level_value(text, "theme", &json!("Ayu Dark"));
+        assert!(themed.contains("[ /* none yet */ ]") && themed.contains("// dark"));
+        let replaced = set_top_level_value(text, "pi_setups", &setups);
+        assert!(readable_by_0_2_24(&replaced));
+        assert!(replaced.contains("// mine") && replaced.contains("\"Nord\" // dark"));
+        assert_eq!(parse(&replaced).unwrap().pi_setups.len(), 1);
     }
 
     #[test]
