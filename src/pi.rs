@@ -18,10 +18,10 @@ use crate::jsonl::{JsonlMessage, JsonlProcess};
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where `node` lives when it is not next to pi (mise, fnm, or pi's own
-/// installer with the user's node). Looking it up can need a login shell, so
-/// `check_installation` does that in the background and spawning pi only
-/// reads the answer.
-static NODE_DIRECTORY: RwLock<Option<NodeDirectory>> = RwLock::new(None);
+/// installer with the user's node), by pi executable: each setup can run
+/// another pi. Looking it up can need a login shell, so `check_installation`
+/// does that in the background and spawning pi only reads the answer.
+static NODE_DIRECTORY: RwLock<Vec<(PathBuf, NodeDirectory)>> = RwLock::new(Vec::new());
 
 /// The directory of the `node` pi should run with, and where it goes in the
 /// child's PATH.
@@ -420,7 +420,10 @@ fn remember_node_directory(executable: &Path) {
             })
     };
     if let Ok(mut remembered) = NODE_DIRECTORY.write() {
-        *remembered = node_directory;
+        remembered.retain(|(known, _)| known != executable);
+        if let Some(node_directory) = node_directory {
+            remembered.push((executable.to_path_buf(), node_directory));
+        }
     }
 }
 
@@ -438,10 +441,15 @@ fn same_file(left: &Path, right: &Path) -> bool {
 /// the inherited PATH with the remembered node's directory (see
 /// `child_path`). Does not block.
 pub fn path_with_executable_dir(executable: &Path) -> OsString {
-    let node_directory = NODE_DIRECTORY
-        .read()
-        .ok()
-        .and_then(|remembered| remembered.clone());
+    // Another program (a plugin) gets the node of the pi checked last, as
+    // before setups. The executable's own directory stays first either way.
+    let node_directory = NODE_DIRECTORY.read().ok().and_then(|remembered| {
+        remembered
+            .iter()
+            .find(|(known, _)| known == executable)
+            .or(remembered.last())
+            .map(|(_, node_directory)| node_directory.clone())
+    });
     child_path(
         executable,
         std::env::var_os("PATH").as_deref(),
