@@ -1399,6 +1399,13 @@ impl HubView {
                 return None;
             }
             InstallationState::Failed(_) => {
+                if activate {
+                    // A session of a project on another setup may be in
+                    // view; the steps are about this project's pi.
+                    self.active_chat = None;
+                    self.settings_active = false;
+                    self.search_open = false;
+                }
                 self.notice = Some((t!("hub-pi-not-ready-steps"), Color::Warning));
                 cx.notify();
                 return None;
@@ -3810,6 +3817,16 @@ impl HubView {
                 actions = actions.child(check_again);
                 details = Some(t!("setup-found", program = executable.display()));
             }
+        }
+        // A setup's pi is set in Settings, not installed anew.
+        if self.viewed_setup(cx).is_some() {
+            actions = actions.child(
+                Button::new("setup-manage-setups", t!("setups-manage"))
+                    .icon(IconName::Settings)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(&OpenSettings, window, cx)
+                    })),
+            );
         }
         let shows_auto_check = !matches!(
             error,
