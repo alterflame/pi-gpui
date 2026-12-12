@@ -620,7 +620,7 @@ login-done-reloaded = pi can use { $provider } now. Open sessions were reloaded.
 login-done-reload-later = pi can use { $provider } now. Reload sessions (⌘⇧R) when the work is done, so they use it too.
 login-could-not-answer-pi = Could not answer pi: { $error }
 login-logged-out = Logged out of { $provider }. Open sessions keep using it until they reload (⌘⇧R).
-login-about = Log pi in to a provider with an account or an API key, like /login in pi's terminal. pi does the sign-in and keeps the credentials in ~/.pi/agent/auth.json; the app never reads them.
+login-about = Log pi in to a provider with an account or an API key, like /login in pi's terminal. pi does the sign-in and keeps the credentials in { $file }; the app never reads them.
 login-asking-pi-about-providers = Asking pi about providers
 login-could-not-list-providers = Could not list providers: { $error }
 # How a provider that is ready got its credentials.

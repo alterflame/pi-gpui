@@ -331,12 +331,18 @@ impl HubView {
             return Vec::new();
         };
         let colors = cx.theme().colors.clone();
+        // Each setup's agent folder has its own credentials.
+        let auth_file = crate::settings::Settings::get(cx)
+            .launch(&self.providers_setup)
+            .agent_directory()
+            .map(|directory| crate::sessions::display_path(&directory.join("auth.json")))
+            .unwrap_or_else(|| "auth.json".to_string());
         let mut rows = Vec::new();
         rows.push(
             div()
                 .pb(px(10.))
                 .child(
-                    Label::new(t!("login-about"))
+                    Label::new(t!("login-about", file = auth_file))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                 )

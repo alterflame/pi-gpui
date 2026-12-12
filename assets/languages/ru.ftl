@@ -620,7 +620,7 @@ login-done-reloaded = Теперь pi может использовать { $pro
 login-done-reload-later = Теперь pi может использовать { $provider }. Перезагрузите сессии (⌘⇧R), когда работа закончится, чтобы и они его использовали.
 login-could-not-answer-pi = Не удалось ответить pi: { $error }
 login-logged-out = Вы вышли из { $provider }. Открытые сессии продолжат его использовать до перезагрузки (⌘⇧R).
-login-about = Войдите в аккаунт провайдера или укажите API-ключ, как через /login в терминале pi. Вход выполняет сам pi и хранит данные в ~/.pi/agent/auth.json; приложение их не читает.
+login-about = Войдите в аккаунт провайдера или укажите API-ключ, как через /login в терминале pi. Вход выполняет сам pi и хранит данные в { $file }; приложение их не читает.
 login-asking-pi-about-providers = Запрашиваем у pi список провайдеров
 login-could-not-list-providers = Не удалось получить список провайдеров: { $error }
 # How a provider that is ready got its credentials.

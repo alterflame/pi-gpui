@@ -571,7 +571,7 @@ login-done-reloaded = pi 现在可以使用 { $provider } 了。已重新加载�
 login-done-reload-later = pi 现在可以使用 { $provider } 了。等工作完成后请重新加载会话（⌘⇧R），它们才会用上。
 login-could-not-answer-pi = 无法回复 pi：{ $error }
 login-logged-out = 已退出 { $provider }。已打开的会话在重新加载（⌘⇧R）之前仍会使用它。
-login-about = 用账号或 API 密钥让 pi 登录提供商，和在 pi 终端里使用 /login 一样。登录由 pi 完成，凭据保存在 ~/.pi/agent/auth.json；本应用从不读取。
+login-about = 用账号或 API 密钥让 pi 登录提供商，和在 pi 终端里使用 /login 一样。登录由 pi 完成，凭据保存在 { $file }；本应用从不读取。
 login-asking-pi-about-providers = 正在向 pi 查询提供商
 login-could-not-list-providers = 无法列出提供商：{ $error }
 # How a provider that is ready got its credentials.
