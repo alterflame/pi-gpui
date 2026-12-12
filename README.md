@@ -71,6 +71,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Extension questions (`select`, `confirm`, `input`, `editor`) are asked inline in the transcript: pick with a click, digits or arrows, or type your own answer.
 - Plugins in any language: buttons, keybindings and status, tools for pi, and live views inside tool calls. [It runs DOOM](examples/plugins/doom). See [docs/PLUGINS.md](docs/PLUGINS.md).
 - Per-session model and thinking level, without touching pi's defaults.
+- pi setups: each project can run on a pi of its own, with its own agent folder (accounts, settings, extensions), for example one per Claude subscription. See [pi setups](#pi-setups).
 - Log pi in to model providers from the app: Settings → Model providers, or `/login` in a chat. pi's own `pi auth login` does the sign-in (browser, device code or API key) and keeps the credentials; the app shows its prompts and never reads them.
 - Markdown answers styled after Zed's agent panel, with syntax-highlighted code; all transcript text is selectable.
 - A context ring next to the model: context used and when pi compacts, prompt cache hit rate and expiry, subscription plan limits, and token totals for the session.
@@ -90,7 +91,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘,` | Settings |
 | `⌘O` | Add project |
 | `⌘1` … `⌘9` | Switch to the n-th open session tab (hold `⌘` to see numbers) |
-| `⌘⇧R` | Reload all open sessions (fresh pi: picks up updated pi, extensions, skills and settings) |
+| `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). File → Reload All Sessions reloads every project |
 | `⌘B` / `⌘R` | Show or hide the left / right panel |
 | `⌘⇧T` | Session tree |
 | `⌘⇧F` | Search sessions (`⌥⌘C` match case, `⌥⌘W` whole words, `⌥⌘X` regex) |
@@ -118,8 +119,44 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
   "content_max_width": 820,       // widest the chat column gets, in pixels, or "full"
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
+  "pi_setups": [                  // optional, see below
+    { "name": "Work", "agent_dir": "~/.pi/work", "projects": ["~/code/acme"] },
+  ],
 }
 ```
+
+### pi setups
+
+A setup says how pi runs for the projects in it: which pi executable, which agent folder (pi's accounts, settings, extensions and sessions), and extra environment variables and arguments. A project that is in no setup runs on the default one: the pi found on the system with its own agent folder (`PI_EXECUTABLE` and `PI_CODING_AGENT_DIR` still apply to it). Without `pi_setups` nothing changes.
+
+Every open session still runs its own pi. Setups are listed under **Settings → pi setups**, where "New setup" adds one and its name, agent folder and pi can be edited. To move a project, right-click it in the sidebar, or click the setup's name next to it, and pick a setup; its open sessions restart on it. The sidebar shows the setup's name next to a project that is not on the default one and above the pi version at the bottom. `env` and `args` are set in the file:
+
+```jsonc
+"pi_setups": [
+  { "name": "Work", "agent_dir": "~/.pi/work", "projects": ["~/code/acme"] },
+  {
+    "name": "Personal",
+    "agent_dir": "~/.pi/personal",
+    "executable": "/opt/pi/bin/pi",          // instead of the pi found on the system
+    "env": { "HTTPS_PROXY": "http://proxy:3128" },
+    "args": ["--no-mcp"],                     // added to the arguments of each session's pi
+    "projects": ["~/code/blog"]
+  }
+]
+```
+
+The agent folder is passed to pi as `PI_CODING_AGENT_DIR`, so `pi --agent-dir ~/.pi/work` in a terminal sees the same accounts and sessions. A project keeps its old sessions in the list when it moves to another setup; new sessions are saved in the agent folder of its current setup.
+
+Reloading is per project: `⌘⇧R` and the button on the project row restart the open sessions of that project with a freshly checked pi of its setup. File → Reload All Sessions does it for every project.
+
+Two Claude subscriptions, for example: make a setup for each with its own agent folder, then log each one in, either in a terminal
+
+```sh
+pi --agent-dir ~/.pi/work auth login anthropic --no-browser
+pi --agent-dir ~/.pi/personal auth login anthropic --no-browser
+```
+
+or under **Settings → Model providers**, after picking the setup next to "Accounts of". `/login` in a chat logs in the setup of that chat's project.
 
 ### Themes
 
