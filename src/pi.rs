@@ -770,4 +770,44 @@ mod tests {
         let path = child_path(Path::new("/pi/bin/pi"), Some(&joined(&["/usr/bin"])), None);
         assert_eq!(path, joined(&["/pi/bin", "/usr/bin"]));
     }
+
+    #[test]
+    fn the_default_setup_sets_only_path_and_a_setup_adds_its_own() {
+        let installation = |launch| Installation {
+            executable: PathBuf::from("/opt/pi/bin/pi"),
+            version: MIN_PI,
+            launch,
+        };
+        let variables = |installation: &Installation| -> Vec<OsString> {
+            installation
+                .command()
+                .get_envs()
+                .map(|(name, _)| name.to_os_string())
+                .collect()
+        };
+        // As in 0.2.24: pi gets the app's environment with its PATH.
+        let default = installation(Launch::default());
+        assert_eq!(variables(&default), ["PATH"]);
+        assert_eq!(default.environment().len(), 1);
+
+        let setup = installation(Launch {
+            agent_dir: Some(PathBuf::from("/home/me/.pi/work")),
+            env: vec![("HTTPS_PROXY".into(), "http://proxy:3128".into())],
+            args: vec!["--no-mcp".into()],
+            ..Launch::default()
+        });
+        assert_eq!(
+            setup.environment()[1..],
+            [
+                (
+                    "PI_CODING_AGENT_DIR".to_string(),
+                    "/home/me/.pi/work".into()
+                ),
+                ("HTTPS_PROXY".to_string(), "http://proxy:3128".into())
+            ]
+        );
+        let mut names = variables(&setup);
+        names.sort();
+        assert_eq!(names, ["HTTPS_PROXY", "PATH", "PI_CODING_AGENT_DIR"]);
+    }
 }

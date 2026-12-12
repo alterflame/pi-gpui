@@ -883,6 +883,32 @@ mod tests {
         assert_eq!(sized.len(), updated.len());
     }
 
+    #[test]
+    fn without_pi_setups_every_project_runs_on_the_default_pi() {
+        let settings = parse(DEFAULT_FILE).unwrap();
+        assert!(settings.pi_setups.is_empty() && settings.pi_setup_problems.is_empty());
+        for project in ["/code/acme", "/", "relative/path"] {
+            assert_eq!(settings.setup_key(Path::new(project)), None);
+        }
+        assert_eq!(settings.launch(&None), Launch::default());
+    }
+
+    #[test]
+    fn a_project_whose_setup_is_gone_runs_on_the_default_pi() {
+        let with = parse(r#"{ "pi_setups": [ { "name": "Work", "agent_dir": "/a", "projects": ["/code/acme"] } ] }"#)
+            .unwrap();
+        let key = with.setup_key(Path::new("/code/acme"));
+        assert_eq!(key, Some("Work".into()));
+        assert_eq!(
+            with.launch(&key).agent_dir.as_deref(),
+            Some(Path::new("/a"))
+        );
+        // The setup was deleted from the file; the app may still hold its name.
+        let without = parse("{}").unwrap();
+        assert_eq!(without.setup_key(Path::new("/code/acme")), None);
+        assert_eq!(without.launch(&key), Launch::default());
+    }
+
     /// Whether versions up to 0.2.24 can read `text`: they took a comma for
     /// a trailing one only when nothing but white space came before the
     /// closing bracket, so the app must not write one before a comment.

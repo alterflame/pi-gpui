@@ -498,4 +498,170 @@ mod tests {
         assert_eq!(read_title(&session, Path::new("/elsewhere")), None);
         fs::remove_dir_all(&directory).ok();
     }
+
+    /// `session_directories` as 0.2.24 had it, before setups.
+    fn session_directories_0_2_24(workspace: &Path) -> Vec<PathBuf> {
+        let agent_directory = std::env::var_os("PI_CODING_AGENT_DIR")
+            .map(PathBuf::from)
+            .or_else(|| home_directory().map(|home| home.join(".pi/agent")));
+        let base = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
+            .map(PathBuf::from)
+            .or_else(|| setting_session_dir(&workspace.join(".pi/settings.json")))
+            .or_else(|| {
+                agent_directory
+                    .as_ref()
+                    .and_then(|directory| setting_session_dir(&directory.join("settings.json")))
+            })
+            .or_else(|| agent_directory.map(|directory| directory.join("sessions")));
+        let Some(base) = base else {
+            return Vec::new();
+        };
+        let base = if base.is_relative() {
+            workspace.join(base)
+        } else {
+            base
+        };
+        vec![base.join(encode_workspace(workspace)), base]
+    }
+
+    /// Set only in the child processes of
+    /// `the_environment_still_decides_the_default_setup`.
+    const CHILD: &str = "PI_GPUI_TEST_DEFAULT_SETUP";
+
+    /// The environment can only be changed safely in a process of its own,
+    /// so each case runs `default_setup_in_this_environment` in a child.
+    #[test]
+    fn the_environment_still_decides_the_default_setup() {
+        let home =
+            std::env::temp_dir().join(format!("pi-gpui-default-setup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let plain = home.join("code/plain");
+        let custom = home.join("code/custom");
+        fs::create_dir_all(&plain).unwrap();
+        fs::create_dir_all(custom.join(".pi")).unwrap();
+        fs::write(
+            custom.join(".pi/settings.json"),
+            r#"{ "sessionDir": "here" }"#,
+        )
+        .unwrap();
+        let other = home.join("other-agent");
+        fs::create_dir_all(&other).unwrap();
+        let global = home.join("global-sessions");
+        fs::write(
+            other.join("settings.json"),
+            serde_json::json!({ "sessionDir": global }).to_string(),
+        )
+        .unwrap();
+        let agent = home.join(".pi/agent");
+        let path = |path: &Path| path.as_os_str().to_os_string();
+
+        // The variables of a case, its project and the session folder it expects.
+        type Case<'a> = (Vec<(&'a str, std::ffi::OsString)>, &'a Path, PathBuf);
+        let mut cases: Vec<Case> = vec![
+            (vec![], &plain, agent.join("sessions")),
+            (vec![], &custom, custom.join("here")),
+            (
+                vec![("PI_CODING_AGENT_DIR", path(&other))],
+                &plain,
+                global.clone(),
+            ),
+            (
+                vec![("PI_CODING_AGENT_DIR", path(&other))],
+                &custom,
+                custom.join("here"),
+            ),
+            (
+                vec![("PI_CODING_AGENT_SESSION_DIR", path(&home.join("s")))],
+                &custom,
+                home.join("s"),
+            ),
+        ];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let pi = home.join("bin/pi");
+            fs::create_dir_all(pi.parent().unwrap()).unwrap();
+            fs::write(&pi, format!("#!/bin/sh\necho {}\n", crate::pi::MIN_PI)).unwrap();
+            fs::set_permissions(&pi, fs::Permissions::from_mode(0o755)).unwrap();
+            cases.push((
+                vec![("PI_EXECUTABLE", path(&pi))],
+                &plain,
+                agent.join("sessions"),
+            ));
+        }
+
+        for (variables, workspace, base) in cases {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "sessions::tests::default_setup_in_this_environment",
+                    "--exact",
+                    "--ignored",
+                    "--test-threads=1",
+                ])
+                .env_remove("PI_EXECUTABLE")
+                .env_remove("PI_CODING_AGENT_DIR")
+                .env_remove("PI_CODING_AGENT_SESSION_DIR")
+                .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &home)
+                .env(CHILD, "1")
+                .env("PI_GPUI_TEST_WORKSPACE", workspace)
+                .env("PI_GPUI_TEST_BASE", &base);
+            for (name, value) in &variables {
+                child.env(name, value);
+            }
+            let output = child.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{variables:?}\n{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    #[ignore = "runs in a child process of the_environment_still_decides_the_default_setup"]
+    fn default_setup_in_this_environment() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let workspace = PathBuf::from(std::env::var_os("PI_GPUI_TEST_WORKSPACE").unwrap());
+        let base = PathBuf::from(std::env::var_os("PI_GPUI_TEST_BASE").unwrap());
+
+        // Without setups: the folders 0.2.24 read, and nothing else.
+        let directories = session_directories(&workspace);
+        assert_eq!(directories, session_directories_0_2_24(&workspace));
+        assert_eq!(directories, [base.join(encode_workspace(&workspace)), base]);
+
+        // A setup adds its own folders after those.
+        let work = home_directory().unwrap().join(".pi/work");
+        set_setup_launches(vec![Launch {
+            agent_dir: Some(work.clone()),
+            ..Launch::default()
+        }]);
+        let with_setup = session_directories(&workspace);
+        set_setup_launches(Vec::new());
+        assert!(with_setup.starts_with(&directories), "{with_setup:?}");
+        let own = session_directories_of(
+            &workspace,
+            &Launch {
+                agent_dir: Some(work),
+                ..Launch::default()
+            },
+        );
+        assert!(own.iter().all(|directory| with_setup.contains(directory)));
+
+        // PI_EXECUTABLE names the default pi, which gets only PATH from the app.
+        if let Some(executable) = std::env::var_os("PI_EXECUTABLE") {
+            let installation = crate::pi::check_installation(&Launch::default()).unwrap();
+            assert_eq!(installation.executable, PathBuf::from(executable));
+            let names: Vec<String> = installation
+                .environment()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            assert_eq!(names, ["PATH"]);
+        }
+    }
 }
