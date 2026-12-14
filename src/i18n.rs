@@ -29,8 +29,8 @@ const NAME_ID: &str = "language-name";
 /// in this order.
 const BUILT_IN: &[(&str, &str)] = &[
     ("en", include_str!("../assets/languages/en.ftl")),
-    ("uk", include_str!("../assets/languages/uk.ftl")),
     ("zh-CN", include_str!("../assets/languages/zh-CN.ftl")),
+    ("uk", include_str!("../assets/languages/uk.ftl")),
     ("pl", include_str!("../assets/languages/pl.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
 ];
@@ -484,7 +484,7 @@ mod tests {
             .collect();
         assert_eq!(
             listed,
-            ["English", "Українська", "简体中文", "Polski", "Русский"]
+            ["English", "简体中文", "Українська", "Polski", "Русский"]
         );
     }
 
