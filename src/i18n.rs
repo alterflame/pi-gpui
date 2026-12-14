@@ -31,6 +31,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("en", include_str!("../assets/languages/en.ftl")),
     ("zh-CN", include_str!("../assets/languages/zh-CN.ftl")),
     ("uk", include_str!("../assets/languages/uk.ftl")),
+    ("be", include_str!("../assets/languages/be.ftl")),
     ("pl", include_str!("../assets/languages/pl.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
 ];
@@ -484,7 +485,14 @@ mod tests {
             .collect();
         assert_eq!(
             listed,
-            ["English", "简体中文", "Українська", "Polski", "Русский"]
+            [
+                "English",
+                "简体中文",
+                "Українська",
+                "Беларуская",
+                "Polski",
+                "Русский"
+            ]
         );
     }
 
@@ -550,6 +558,21 @@ mod tests {
             t!("chat-tree-summary", entries = 12usize, branches = 2usize),
             "12 entries, 2 branch points"
         );
+    }
+
+    #[test]
+    fn belarusian_picks_its_plural_forms() {
+        let (catalog, problems) = Catalog::build("be", None);
+        assert_eq!(problems, Vec::<String>::new());
+        let lines = |count: usize| {
+            let mut args = Args::new();
+            args.set("count", Arg::value(&count));
+            catalog.text("log-lines", Some(&args))
+        };
+        assert_eq!(lines(1), "1 радок");
+        assert_eq!(lines(3), "3 радкі");
+        assert_eq!(lines(5), "5 радкоў");
+        assert_eq!(lines(21), "21 радок");
     }
 
     #[test]
