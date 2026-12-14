@@ -24,6 +24,9 @@ const DEFAULT_BUFFER_FONT: &str = "JetBrains Mono NL";
 /// Ships with macOS; used when the configured code font is missing.
 const FALLBACK_BUFFER_FONT: &str = "Menlo";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The range of the text sizes, in pixels.
+pub const MIN_FONT_SIZE: f32 = 8.;
+pub const MAX_FONT_SIZE: f32 = 32.;
 /// `content_max_width` when it is not set.
 pub const DEFAULT_CONTENT_WIDTH: f32 = 820.;
 /// The value of `content_max_width` that removes the limit.
@@ -138,7 +141,7 @@ impl Settings {
         let size = |key: &str, fallback: f32| {
             value[key]
                 .as_f64()
-                .map(|size| (size as f32).clamp(8., 32.))
+                .map(|size| (size as f32).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE))
                 .unwrap_or(fallback)
         };
         Self {

@@ -58,7 +58,10 @@ actions!(
         CloseSessionSearch,
         ToggleSearchCase,
         ToggleSearchWord,
-        ToggleSearchRegex
+        ToggleSearchRegex,
+        IncreaseTextSize,
+        DecreaseTextSize,
+        ResetTextSize
     ]
 );
 
@@ -97,6 +100,27 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new(&crate::keys::binding("cmd-n"), NewChat, Some(KEY_CONTEXT)),
+        // ⌘+ is ⌘= on most layouts; both work, as in Zed.
+        KeyBinding::new(
+            &crate::keys::binding("cmd-="),
+            IncreaseTextSize,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-+"),
+            IncreaseTextSize,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd--"),
+            DecreaseTextSize,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-0"),
+            ResetTextSize,
+            Some(KEY_CONTEXT),
+        ),
         KeyBinding::new(&crate::keys::binding("cmd-w"), CloseChat, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-e"),
@@ -720,6 +744,30 @@ impl HubView {
         cx: &mut Context<Self>,
     ) {
         self.reload_project_sessions(None, window, cx);
+    }
+
+    /// ⌘+ / ⌘− make the messages and the code in them a point bigger or
+    /// smaller together, so code keeps its size next to the text; ⌘0 goes
+    /// back to the default sizes. Saved in settings.json like the steppers
+    /// on the Settings page.
+    fn change_text_size(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
+        let current = Settings::get(cx);
+        let defaults = Settings::default();
+        let (text, code) = match step {
+            Some(step) => (
+                (current.agent_font_size + step)
+                    .clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE),
+                (current.buffer_font_size + step)
+                    .clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE),
+            ),
+            None => (defaults.agent_font_size, defaults.buffer_font_size),
+        };
+        if text != current.agent_font_size {
+            settings::set(cx, "agent_font_size", json!(text as u64));
+        }
+        if code != Settings::get(cx).buffer_font_size {
+            settings::set(cx, "buffer_font_size", json!(code as u64));
+        }
     }
 
     /// The open sessions of `project`, or of every project.
@@ -4376,7 +4424,8 @@ impl HubView {
         let stepper = |key: &'static str, value: f32, cx: &mut Context<Self>| {
             let step = |delta: f32| {
                 move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                    let next = (value + delta).clamp(8., 32.);
+                    let next =
+                        (value + delta).clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
                     settings::set(cx, key, json!(next as u64));
                 }
             };
@@ -5564,112 +5613,124 @@ impl Render for HubView {
             }
         };
 
-        let content = v_flex()
-            .key_context(KEY_CONTEXT)
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::prompt_add_workspace))
-            .on_action(cx.listener(Self::new_chat))
-            .on_action(cx.listener(Self::close_active_chat))
-            .on_action(cx.listener(Self::run_plugin_command))
-            .on_action(cx.listener(Self::toggle_details))
-            .on_action(cx.listener(Self::select_session))
-            .on_action(cx.listener(Self::open_settings))
-            .on_action(cx.listener(Self::open_session_search))
-            .on_action(cx.listener(Self::toggle_left_dock))
-            .on_action(cx.listener(Self::toggle_right_dock))
-            .on_action(cx.listener(Self::toggle_files))
-            .on_action(cx.listener(Self::toggle_changes))
-            .on_action(cx.listener(Self::reload_sessions))
-            .on_action(cx.listener(Self::reload_all_sessions))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let Some(side) = this.resizing_dock else {
-                    return;
-                };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.resizing_dock = None;
-                    this.save(cx);
-                    return;
-                }
-                let x = f32::from(event.position.x);
-                let width = match side {
-                    DockSide::Left => x,
-                    DockSide::Right => f32::from(window.viewport_size().width) - x,
-                };
-                this.docks.dock_mut(side).width = width.clamp(side.min_width(), side.max_width());
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.resizing_dock.take().is_some() {
+        let content =
+            v_flex()
+                .key_context(KEY_CONTEXT)
+                .track_focus(&self.focus_handle)
+                .on_action(cx.listener(Self::prompt_add_workspace))
+                .on_action(cx.listener(Self::new_chat))
+                .on_action(cx.listener(Self::close_active_chat))
+                .on_action(cx.listener(Self::run_plugin_command))
+                .on_action(cx.listener(Self::toggle_details))
+                .on_action(cx.listener(Self::select_session))
+                .on_action(cx.listener(Self::open_settings))
+                .on_action(cx.listener(Self::open_session_search))
+                .on_action(cx.listener(Self::toggle_left_dock))
+                .on_action(cx.listener(Self::toggle_right_dock))
+                .on_action(cx.listener(Self::toggle_files))
+                .on_action(cx.listener(Self::toggle_changes))
+                .on_action(cx.listener(Self::reload_sessions))
+                .on_action(cx.listener(Self::reload_all_sessions))
+                .on_action(cx.listener(|this, _: &IncreaseTextSize, _, cx| {
+                    this.change_text_size(Some(1.), cx)
+                }))
+                .on_action(cx.listener(|this, _: &DecreaseTextSize, _, cx| {
+                    this.change_text_size(Some(-1.), cx)
+                }))
+                .on_action(
+                    cx.listener(|this, _: &ResetTextSize, _, cx| this.change_text_size(None, cx)),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    let Some(side) = this.resizing_dock else {
+                        return;
+                    };
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        this.resizing_dock = None;
                         this.save(cx);
+                        return;
                     }
-                }),
-            )
-            .on_action(|_: &Minimize, window, _| window.minimize_window())
-            .on_action(|_: &Zoom, window, _| window.zoom_window())
-            .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
-            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                // ⌘ on macOS, Ctrl elsewhere, and nothing else held.
-                let modifiers = &event.modifiers;
-                let other = if cfg!(target_os = "macos") {
-                    modifiers.control
-                } else {
-                    modifiers.platform
-                };
-                let held = modifiers.secondary() && !modifiers.shift && !modifiers.alt && !other;
-                if held != this.command_held {
-                    this.command_held = held;
+                    let x = f32::from(event.position.x);
+                    let width = match side {
+                        DockSide::Left => x,
+                        DockSide::Right => f32::from(window.viewport_size().width) - x,
+                    };
+                    this.docks.dock_mut(side).width =
+                        width.clamp(side.min_width(), side.max_width());
                     cx.notify();
-                }
-            }))
-            .size_full()
-            .font_family(crate::settings::Settings::get(cx).ui_font_family.clone())
-            .bg(colors.editor_background)
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right)
-            .rounded_bl(corners.bottom_left)
-            .rounded_br(corners.bottom_right)
-            .text_color(colors.text)
-            .text_size(px(14.))
-            .line_height(px(21.))
-            .child(self.render_title_bar(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .children(self.render_dock(DockSide::Left, corners, cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h_full()
-                            .children(self.render_tab_bar(cx))
-                            .children(notice)
-                            .child(main),
-                    )
-                    .children(self.render_dock(DockSide::Right, corners, cx)),
-            )
-            .children(
-                self.session_menu
-                    .as_ref()
-                    .map(|menu| self.render_session_menu(menu, cx)),
-            )
-            .children(
-                self.project_menu
-                    .as_ref()
-                    .map(|menu| self.render_project_menu(menu, cx)),
-            )
-            .children(
-                self.panel_menu
-                    .as_ref()
-                    .map(|menu| self.render_panel_menu(menu, cx)),
-            )
-            .children(
-                self.app_menu
-                    .map(|position| self.render_app_menu(position, cx)),
-            );
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if this.resizing_dock.take().is_some() {
+                            this.save(cx);
+                        }
+                    }),
+                )
+                .on_action(|_: &Minimize, window, _| window.minimize_window())
+                .on_action(|_: &Zoom, window, _| window.zoom_window())
+                .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
+                .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                    // ⌘ on macOS, Ctrl elsewhere, and nothing else held.
+                    let modifiers = &event.modifiers;
+                    let other = if cfg!(target_os = "macos") {
+                        modifiers.control
+                    } else {
+                        modifiers.platform
+                    };
+                    let held =
+                        modifiers.secondary() && !modifiers.shift && !modifiers.alt && !other;
+                    if held != this.command_held {
+                        this.command_held = held;
+                        cx.notify();
+                    }
+                }))
+                .size_full()
+                .font_family(crate::settings::Settings::get(cx).ui_font_family.clone())
+                .bg(colors.editor_background)
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
+                .text_color(colors.text)
+                .text_size(px(14.))
+                .line_height(px(21.))
+                .child(self.render_title_bar(window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .children(self.render_dock(DockSide::Left, corners, cx))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h_full()
+                                .children(self.render_tab_bar(cx))
+                                .children(notice)
+                                .child(main),
+                        )
+                        .children(self.render_dock(DockSide::Right, corners, cx)),
+                )
+                .children(
+                    self.session_menu
+                        .as_ref()
+                        .map(|menu| self.render_session_menu(menu, cx)),
+                )
+                .children(
+                    self.project_menu
+                        .as_ref()
+                        .map(|menu| self.render_project_menu(menu, cx)),
+                )
+                .children(
+                    self.panel_menu
+                        .as_ref()
+                        .map(|menu| self.render_panel_menu(menu, cx)),
+                )
+                .children(
+                    self.app_menu
+                        .map(|position| self.render_app_menu(position, cx)),
+                );
         crate::window_frame::decorate(content, window, cx)
     }
 }
