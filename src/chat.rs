@@ -3832,6 +3832,7 @@ impl Render for ChatView {
                 .into_any_element()
         } else {
             div()
+                .relative()
                 .flex_1()
                 .min_h(px(0.))
                 .child(
@@ -3841,6 +3842,7 @@ impl Render for ChatView {
                     )
                     .size_full(),
                 )
+                .child(Scrollbar::new("chat-scrollbar", self.list_state.clone()))
                 .into_any_element()
         };
 

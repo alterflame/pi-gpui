@@ -11,6 +11,7 @@ mod icon;
 mod label;
 mod list_item;
 pub mod pi_gui_theme;
+mod scrollbar;
 mod theme;
 pub mod user_theme;
 
@@ -19,6 +20,7 @@ pub use button::{Button, ButtonSize, ButtonStyle, IconButton, TintColor};
 pub use icon::{Assets, Icon, IconName, IconSize, Spinner};
 pub use label::{Label, LabelSize, LoadingLabel};
 pub use list_item::{Indicator, KeyHint, ListItem, Tooltip};
+pub use scrollbar::Scrollbar;
 pub use theme::{ActiveTheme, Color, SyntaxColors, Theme, ThemeColors};
 
 use gpui::{Div, div, prelude::*};
@@ -36,8 +38,8 @@ pub fn v_flex() -> Div {
 pub mod prelude {
     pub use super::{
         ActiveTheme as _, Button, ButtonSize, ButtonStyle, Color, Icon, IconButton, IconName,
-        IconSize, Indicator, KeyHint, Label, LabelSize, ListItem, LoadingLabel, Spinner, TintColor,
-        Tooltip, h_flex, v_flex,
+        IconSize, Indicator, KeyHint, Label, LabelSize, ListItem, LoadingLabel, Scrollbar, Spinner,
+        TintColor, Tooltip, h_flex, v_flex,
     };
     pub use gpui::prelude::*;
 }

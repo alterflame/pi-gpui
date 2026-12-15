@@ -70,6 +70,10 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // Text size of messages and answers, in pixels.
   "agent_font_size": 14,
 
+  // When scrollbars show: "system" (on macOS as set in System Settings, on
+  // Windows and Linux always), "always" or "never".
+  "scrollbar": "system",
+
   // Widest the messages and the message field get, in pixels, or "full" to
   // use the whole width of the window.
   "content_max_width": 820,
@@ -93,6 +97,7 @@ pub struct Settings {
     pub content_max_width: Option<f32>,
     pub buffer_font_family: SharedString,
     pub buffer_font_size: f32,
+    pub scrollbar: ScrollbarShow,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
@@ -112,6 +117,7 @@ impl Default for Settings {
             content_max_width: Some(DEFAULT_CONTENT_WIDTH),
             buffer_font_family: DEFAULT_BUFFER_FONT.into(),
             buffer_font_size: 12.,
+            scrollbar: ScrollbarShow::System,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
             pi_setup_problems: Vec::new(),
@@ -166,6 +172,10 @@ impl Settings {
             },
             buffer_font_family: text("buffer_font_family", defaults.buffer_font_family),
             buffer_font_size: size("buffer_font_size", defaults.buffer_font_size),
+            scrollbar: value["scrollbar"]
+                .as_str()
+                .and_then(ScrollbarShow::from_setting)
+                .unwrap_or(defaults.scrollbar),
             plugin_values: value
                 .as_object()
                 .into_iter()
@@ -433,6 +443,42 @@ fn reload_if_changed(cx: &mut App) {
         }
     }
     cx.refresh_windows();
+}
+
+/// When scrollbars show (`"scrollbar"` in settings.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollbarShow {
+    /// As the system does: on macOS the "Show scroll bars" preference, on
+    /// Windows and Linux always.
+    System,
+    Always,
+    Never,
+}
+
+impl ScrollbarShow {
+    pub const OPTIONS: [Self; 3] = [Self::System, Self::Always, Self::Never];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(text.trim()))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::System => t!("settings-scrollbar-system"),
+            Self::Always => t!("settings-scrollbar-always"),
+            Self::Never => t!("settings-scrollbar-never"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

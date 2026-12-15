@@ -587,20 +587,26 @@ impl HubView {
                         .child(status),
                 )
                 .child(
-                    // Rows are direct children so `scroll_to_item` can find them.
-                    v_flex()
-                        .id("search-results")
+                    div()
+                        .relative()
                         .flex_1()
                         .min_h(px(0.))
-                        .items_center()
-                        .px(px(22.))
-                        .pb(px(28.))
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .children(
-                            rows.into_iter()
-                                .map(|row| div().w_full().max_w(px(816.)).child(row)),
-                        ),
+                        .child(
+                            // Rows are direct children so `scroll_to_item` can find them.
+                            v_flex()
+                                .id("search-results")
+                                .size_full()
+                                .items_center()
+                                .px(px(22.))
+                                .pb(px(28.))
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .children(
+                                    rows.into_iter()
+                                        .map(|row| div().w_full().max_w(px(816.)).child(row)),
+                                ),
+                        )
+                        .child(Scrollbar::new("search-scrollbar", scroll.clone())),
                 )
                 .into_any_element(),
         )

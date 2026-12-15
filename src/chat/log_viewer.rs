@@ -223,7 +223,8 @@ impl ChatView {
             let font = crate::settings::Settings::get(cx)
                 .buffer_font_family
                 .clone();
-            list(
+            let scrollbar = Scrollbar::new("log-scrollbar", viewer.list.clone());
+            let lines = list(
                 viewer.list.clone(),
                 cx.processor(move |this, index: usize, _, _| {
                     let Some(line) = this
@@ -252,9 +253,15 @@ impl ChatView {
                 }),
             )
             .font_family(font)
-            .flex_1()
-            .py(px(8.))
-            .into_any_element()
+            .size_full()
+            .py(px(8.));
+            div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.))
+                .child(lines)
+                .child(scrollbar)
+                .into_any_element()
         };
 
         let copy_text = viewer.text.clone();

@@ -406,6 +406,7 @@ pub struct HubView {
     renaming_sessions: HashSet<PathBuf>,
     /// ⌘ is held: the tabs show ⌘1…⌘9.
     command_held: bool,
+    sidebar_scroll: ScrollHandle,
     /// The Settings tab, once opened: it stays in the tab bar, with its
     /// fields and scroll position, until it is closed.
     settings_page: Option<SettingsPage>,
@@ -614,6 +615,7 @@ impl HubView {
             renaming: None,
             renaming_sessions: HashSet::new(),
             command_held: false,
+            sidebar_scroll: ScrollHandle::new(),
             settings_page: None,
             settings_active: false,
             providers: None,
@@ -2093,11 +2095,15 @@ impl HubView {
         for (index, entry) in self.workspaces.iter().enumerate() {
             workspaces.push(self.render_workspace(index, entry, cx));
         }
-        v_flex()
-            .size_full()
+        let projects = div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
             .child(
                 div()
                     .id("sidebar-scroll")
+                    .track_scroll(&self.sidebar_scroll)
+                    .size_full()
                     .when(
                         // Dim only when no project can work: the default
                         // pi is missing and no setup has its own.
@@ -2107,13 +2113,18 @@ impl HubView {
                             }),
                         |this| this.opacity(0.55),
                     )
-                    .flex_1()
-                    .min_h(px(0.))
                     .overflow_y_scroll()
                     .px(px(6.))
                     .pb(px(10.))
                     .children(workspaces),
             )
+            .child(Scrollbar::new(
+                "sidebar-scrollbar",
+                self.sidebar_scroll.clone(),
+            ));
+        v_flex()
+            .size_full()
+            .child(projects)
             .child(self.render_installation_status(cx))
             .into_any_element()
     }
@@ -4251,6 +4262,21 @@ impl HubView {
             cx,
         );
 
+        let scrollbar_control = segmented(
+            "scrollbar",
+            settings::ScrollbarShow::OPTIONS
+                .into_iter()
+                .map(|option| {
+                    (
+                        json!(option.setting()),
+                        option.label(),
+                        current.scrollbar == option,
+                    )
+                })
+                .collect(),
+            cx,
+        );
+
         let custom_chips = (!theme_names.is_empty()).then(|| {
             h_flex()
                 .flex_wrap()
@@ -4543,6 +4569,7 @@ impl HubView {
         // layout and come out short of the last rows.
         let scroll = page.scroll.clone();
         div()
+            .relative()
             .flex_1()
             .min_h(px(0.))
             .flex()
@@ -4612,6 +4639,11 @@ impl HubView {
                         .into(),
                         width_control,
                     ))
+                    .child(row(
+                        t!("settings-scrollbar").into(),
+                        t!("settings-scrollbar-about").into(),
+                        scrollbar_control,
+                    ))
                     .child(group(t!("settings-fonts").into()))
                     .child(row(
                         t!("settings-interface-font").into(),
@@ -4635,6 +4667,7 @@ impl HubView {
                     ))
                     .children(plugin_rows),
             )
+            .child(Scrollbar::new("settings-scrollbar", page.scroll.clone()))
             .into_any_element()
     }
 

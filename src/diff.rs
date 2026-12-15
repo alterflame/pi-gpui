@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, HighlightStyle, Hsla, StyledText, Task, Window,
-    div, px,
+    AnyElement, Context, ElementId, FontWeight, HighlightStyle, Hsla, ScrollHandle, StyledText,
+    Task, Window, div, px,
 };
 
 use crate::sessions;
@@ -109,6 +109,7 @@ pub struct DiffPanel {
     /// A refresh is in flight while the previous result stays on screen.
     refreshing: bool,
     expanded: HashSet<String>,
+    scroll: ScrollHandle,
     _task: Task<()>,
     animation: AnimationTicker,
 }
@@ -120,6 +121,7 @@ impl DiffPanel {
             state: State::NoProject,
             refreshing: false,
             expanded: HashSet::new(),
+            scroll: ScrollHandle::new(),
             _task: Task::ready(()),
             animation: AnimationTicker::default(),
         }
@@ -431,13 +433,20 @@ impl Render for DiffPanel {
                     .map(|file| self.render_file(file, &root, cx))
                     .collect();
                 div()
-                    .id("diff-files")
+                    .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .px(px(6.))
-                    .pb(px(10.))
-                    .children(files)
+                    .child(
+                        div()
+                            .id("diff-files")
+                            .track_scroll(&self.scroll)
+                            .size_full()
+                            .overflow_y_scroll()
+                            .px(px(6.))
+                            .pb(px(10.))
+                            .children(files),
+                    )
+                    .child(Scrollbar::new("diff-scrollbar", self.scroll.clone()))
                     .into_any_element()
             }
         };

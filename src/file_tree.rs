@@ -608,16 +608,23 @@ impl Render for FilesPanel {
         } else if self.rows.is_empty() {
             self.render_message(t!("files-empty"))
         } else {
-            uniform_list(
-                "file-tree",
-                self.rows.len(),
-                cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
-            )
-            .track_scroll(self.scroll.clone())
-            .flex_1()
-            .px(px(6.))
-            .pb(px(10.))
-            .into_any_element()
+            div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.))
+                .child(
+                    uniform_list(
+                        "file-tree",
+                        self.rows.len(),
+                        cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
+                    )
+                    .track_scroll(self.scroll.clone())
+                    .size_full()
+                    .px(px(6.))
+                    .pb(px(10.)),
+                )
+                .child(Scrollbar::new("file-tree-scrollbar", self.scroll.clone()))
+                .into_any_element()
         };
         let project = self.workspace.as_ref().map(|workspace| {
             let name = workspace
