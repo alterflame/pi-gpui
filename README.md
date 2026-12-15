@@ -79,6 +79,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Compaction shown in the transcript with token counts and the summary.
 - Command output streams into the transcript while it runs; the log button opens the full output, live or once the command ends, even past pi's 2,000-line cut.
 - Nine built-in theme palettes with light and dark variants, plus your own themes (six colors are enough) and Zed themes.
+- Scrollbars in the chat, the sidebar, Settings and the panels: drag the thumb, or click the track to jump there. They follow the system by default (on macOS they show while scrolling unless System Settings says otherwise); Settings can make them always or never visible.
 - The interface in English, Simplified Chinese, Ukrainian, Belarusian, Polish and Russian. It follows the system language, and a text file adds a language of your own; see [docs/LANGUAGES.md](docs/LANGUAGES.md).
 - Sessions can be renamed, hidden, closed (⌘W stops their pi, the session stays) or deleted (to the Trash).
 - Updates for pi and its extensions next to the pi version, with versions and whether this app supports the new pi. Applied with pi's own `pi update`, only when you click.
@@ -119,6 +120,7 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
   "ui_font_family": ".SystemUIFont",
   "agent_font_size": 14,          // messages and answers
   "content_max_width": 820,       // widest the chat column gets, in pixels, or "full"
+  "scrollbar": "system",          // "system" (macOS: as in System Settings; Windows, Linux: shown), "always", "never"
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
   "pi_setups": [                  // optional, see below
