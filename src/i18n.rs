@@ -35,6 +35,9 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("pl", include_str!("../assets/languages/pl.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
     ("de", include_str!("../assets/languages/de.ftl")),
+    ("es", include_str!("../assets/languages/es.ftl")),
+    ("fr", include_str!("../assets/languages/fr.ftl")),
+    ("pt-BR", include_str!("../assets/languages/pt-BR.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;
@@ -493,7 +496,10 @@ mod tests {
                 "Беларуская",
                 "Polski",
                 "Русский",
-                "Deutsch"
+                "Deutsch",
+                "Español",
+                "Français",
+                "Português (Brasil)"
             ]
         );
     }
