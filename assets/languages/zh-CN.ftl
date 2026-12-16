@@ -31,6 +31,9 @@ menu-cut = 剪切
 menu-copy = 复制
 menu-paste = 粘贴
 menu-select-all = 全选
+menu-find = 查找…
+menu-find-next = 查找下一个
+menu-find-previous = 查找上一个
 menu-view = 显示
 menu-left-panel = 左侧面板
 menu-right-panel = 右侧面板
@@ -471,6 +474,14 @@ search-title = 搜索会话
 search-close-search = 关闭搜索
 search-regex-too-big = 正则表达式过大
 search-untitled-session = 未命名会话
+
+## Find in the session (⌘F): a bar over the messages
+
+find-placeholder = 在此会话中查找…
+find-no-matches = 无匹配
+find-previous = 上一个匹配
+find-next = 下一个匹配
+find-close = 关闭
 
 ## The Changes panel
 

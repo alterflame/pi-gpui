@@ -44,6 +44,26 @@ pub struct TextSelection {
     copy_focus: FocusHandle,
     /// Relative file links resolve against this folder (the session's project).
     link_base: Option<PathBuf>,
+    /// Find in the session (⌘F): what to mark in every block.
+    find: Option<Find>,
+    /// The matches blocks laid out since the owner last called
+    /// [`TextSelection::start_frame`], with where they were drawn.
+    found: Vec<FoundMatch>,
+}
+
+/// Text to mark, lowercased, and the match that is selected.
+struct Find {
+    needle: Vec<char>,
+    current: Option<(SharedString, usize)>,
+}
+
+/// One match of the find text in a block, as it was laid out.
+#[derive(Clone, Debug)]
+pub struct FoundMatch {
+    pub key: SharedString,
+    pub start: usize,
+    /// Its first line, in window coordinates.
+    pub bounds: Bounds<Pixels>,
 }
 
 impl TextSelection {
@@ -56,7 +76,58 @@ impl TextSelection {
             dragging: false,
             copy_focus,
             link_base: None,
+            find: None,
+            found: Vec::new(),
         }
+    }
+
+    /// Marks `text` (any case) in every block; `None` or empty stops.
+    pub fn set_find(&mut self, text: Option<&str>, cx: &mut Context<Self>) {
+        let needle: Vec<char> = text
+            .unwrap_or_default()
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect();
+        self.find = (!needle.is_empty()).then_some(Find {
+            needle,
+            current: None,
+        });
+        self.found.clear();
+        cx.notify();
+    }
+
+    /// The selected match: a block and where the match starts in it.
+    pub fn set_current_match(
+        &mut self,
+        current: Option<(SharedString, usize)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(find) = &mut self.find
+            && find.current != current
+        {
+            find.current = current;
+            cx.notify();
+        }
+    }
+
+    /// The text being found, lowercased, as characters.
+    pub fn find_needle(&self) -> Option<&[char]> {
+        self.find.as_ref().map(|find| find.needle.as_slice())
+    }
+
+    pub fn current_match(&self) -> Option<&(SharedString, usize)> {
+        self.find.as_ref()?.current.as_ref()
+    }
+
+    /// Matches laid out in the last frame.
+    pub fn found(&self) -> &[FoundMatch] {
+        &self.found
+    }
+
+    /// Called by the owning view as it renders: the blocks about to be laid
+    /// out report their matches again.
+    pub fn start_frame(&mut self) {
+        self.found.clear();
     }
 
     pub fn with_link_base(mut self, base: PathBuf) -> Self {
@@ -361,6 +432,8 @@ pub struct PrepaintState {
     layout: Option<Rc<TextLayout>>,
     hitbox: Hitbox,
     selections: Vec<PaintQuad>,
+    /// Find matches, painted under the text.
+    marks: Vec<PaintQuad>,
 }
 
 impl Element for SelectableText {
@@ -437,36 +510,45 @@ impl Element for SelectableText {
         if let (Some(layout), Some(range)) = (&layout, self.selection.read(cx).range_in(&self.key))
         {
             let range = range.start.min(self.text.len())..range.end.min(self.text.len());
-            if !range.is_empty() {
-                let start = layout.position_for_offset(range.start);
-                let end = layout.position_for_offset(range.end);
-                let color = cx.theme().colors.info.opacity(0.3);
-                let line_height = layout.line_height;
-                let mut row_top = start.y;
-                while row_top <= end.y {
-                    let left = if row_top == start.y { start.x } else { px(0.) };
-                    let right = if row_top == end.y {
-                        end.x
-                    } else {
-                        bounds.size.width
-                    };
-                    if right > left {
-                        selections.push(fill(
-                            Bounds::from_corners(
-                                bounds.origin + point(left, row_top),
-                                bounds.origin + point(right, row_top + line_height),
-                            ),
-                            color,
-                        ));
-                    }
-                    row_top += line_height;
+            let color = cx.theme().colors.info.opacity(0.3);
+            for rect in range_rects(&self.text, layout, range, bounds) {
+                selections.push(fill(rect, color));
+            }
+        }
+        let mut found = Vec::new();
+        let mut marks = Vec::new();
+        if let Some(layout) = &layout
+            && let Some(find) = &self.selection.read(cx).find
+        {
+            let warning = cx.theme().colors.warning;
+            for range in find_matches(&self.text, &find.needle) {
+                let current = find
+                    .current
+                    .as_ref()
+                    .is_some_and(|(key, start)| *key == self.key && *start == range.start);
+                let color = warning.opacity(if current { 0.6 } else { 0.25 });
+                let rects = range_rects(&self.text, layout, range.clone(), bounds);
+                if let Some(first) = rects.first() {
+                    found.push(FoundMatch {
+                        key: self.key.clone(),
+                        start: range.start,
+                        bounds: *first,
+                    });
+                }
+                for rect in rects {
+                    found_quads_push(&mut marks, rect, color, current, warning);
                 }
             }
+        }
+        if !found.is_empty() {
+            self.selection
+                .update(cx, |selection, _| selection.found.extend(found));
         }
         PrepaintState {
             layout,
             hitbox,
             selections,
+            marks,
         }
     }
 
@@ -484,6 +566,9 @@ impl Element for SelectableText {
         let Some(layout) = prepaint.layout.clone() else {
             return;
         };
+        for mark in prepaint.marks.drain(..) {
+            window.paint_quad(mark);
+        }
         for (line, top) in layout.lines.iter().zip(&layout.line_tops) {
             if !self.spans.is_empty() {
                 line.paint_background(
@@ -598,6 +683,97 @@ impl Element for SelectableText {
     }
 }
 
+/// The rectangles, one per line, that cover `range` of a laid-out text.
+fn range_rects(
+    text: &str,
+    layout: &TextLayout,
+    range: Range<usize>,
+    bounds: Bounds<Pixels>,
+) -> Vec<Bounds<Pixels>> {
+    let mut rects = Vec::new();
+    if range.is_empty() {
+        return rects;
+    }
+    let mut start = layout.position_for_offset(range.start);
+    let end = layout.position_for_offset(range.end);
+    let line_height = layout.line_height;
+    // An offset at a soft wrap is reported at the end of the line above;
+    // the range itself starts on the next line.
+    if let Some(first) = text.get(range.start..).and_then(|rest| rest.chars().next()) {
+        let after = layout.position_for_offset(range.start + first.len_utf8());
+        if after.y > start.y {
+            start = point(px(0.), after.y);
+        }
+    }
+    let mut row_top = start.y;
+    while row_top <= end.y {
+        let left = if row_top == start.y { start.x } else { px(0.) };
+        let right = if row_top == end.y {
+            end.x
+        } else {
+            bounds.size.width
+        };
+        if right > left {
+            rects.push(Bounds::from_corners(
+                bounds.origin + point(left, row_top),
+                bounds.origin + point(right, row_top + line_height),
+            ));
+        }
+        row_top += line_height;
+    }
+    rects
+}
+
+/// A found match: filled, and the selected one also outlined.
+fn found_quads_push(
+    quads: &mut Vec<PaintQuad>,
+    rect: Bounds<Pixels>,
+    color: Hsla,
+    current: bool,
+    border: Hsla,
+) {
+    let mut quad = fill(rect, color);
+    if current {
+        quad = quad.border_widths(px(1.)).border_color(border);
+    }
+    quads.push(quad);
+}
+
+/// Where `needle` (lowercased characters) occurs in `text`, ignoring case,
+/// as byte ranges of `text` that do not overlap.
+pub fn find_matches(text: &str, needle: &[char]) -> Vec<Range<usize>> {
+    let mut matches = Vec::new();
+    if needle.is_empty() {
+        return matches;
+    }
+    let mut from = 0;
+    for (start, _) in text.char_indices() {
+        if start < from {
+            continue;
+        }
+        let mut wanted = needle.iter();
+        let mut end = None;
+        'chars: for (offset, char) in text[start..].char_indices() {
+            for lower in char.to_lowercase() {
+                match wanted.next() {
+                    Some(&want) if want == lower => {}
+                    Some(_) => break 'chars,
+                    None => break 'chars,
+                }
+            }
+            if wanted.len() == 0 {
+                end = Some(start + offset + char.len_utf8());
+                break;
+            }
+        }
+        if let Some(end) = end {
+            matches.push(start..end);
+            from = end;
+        }
+    }
+    matches
+}
+
 /// Opens a link from an answer. Web and mail links go to the browser. Anything
 /// else is a file: `file://` URLs, absolute paths, `~/...` and paths relative
 /// to the project, optionally with a `#anchor` or a `:line` suffix. macOS
@@ -682,6 +858,30 @@ fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    #[test]
+    fn find_ignores_case_and_keeps_byte_ranges() {
+        let needle =
+            |text: &str| -> Vec<char> { text.chars().flat_map(char::to_lowercase).collect() };
+        assert_eq!(
+            find_matches("Foo foo FOO", &needle("foo")),
+            [0..3, 4..7, 8..11]
+        );
+        assert_eq!(find_matches("aaaa", &needle("aa")), [0..2, 2..4]);
+        assert_eq!(
+            find_matches("Привет, ПРИВЕТ", &needle("привет")),
+            [0..12, 14..26]
+        );
+        assert_eq!(
+            find_matches("Straße", &needle("SSE")),
+            Vec::<Range<usize>>::new()
+        );
+        assert_eq!(find_matches("abc", &needle("")), Vec::<Range<usize>>::new());
+        assert_eq!(
+            find_matches("ab", &needle("abc")),
+            Vec::<Range<usize>>::new()
+        );
+    }
 
     #[test]
     fn file_links_resolve_like_paths() {

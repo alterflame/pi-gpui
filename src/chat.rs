@@ -1,6 +1,7 @@
 //! One pi session: transcript, composer and its own `pi --mode rpc` process.
 
 mod dialog;
+mod find;
 mod log_viewer;
 mod overlays;
 mod plugin_form;
@@ -70,6 +71,10 @@ actions!(
         DialogCancel,
         ReleasePluginView,
         PromptCancel,
+        FindInSession,
+        FindNext,
+        FindPrevious,
+        CloseFind,
     ]
 );
 
@@ -160,6 +165,24 @@ pub fn bind_keys(cx: &mut App) {
             Some(plugin_view::PLUGIN_VIEW_CONTEXT),
         ),
         KeyBinding::new("escape", PromptCancel, Some(plugin_prompt::PROMPT_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-f"),
+            FindInSession,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(&crate::keys::binding("cmd-g"), FindNext, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-g"),
+            FindPrevious,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new("escape", CloseFind, Some(find::FIND_CONTEXT)),
+    ]);
+    // The usual find keys on Linux and Windows.
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("f3", FindNext, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(KEY_CONTEXT)),
     ]);
     // The terminal's copy shortcut on Linux; compact is Ctrl+Alt+C there (keys.rs).
     #[cfg(not(target_os = "macos"))]
@@ -562,6 +585,8 @@ pub struct ChatView {
     prompt_fields: Vec<plugin_prompt::PromptField>,
     /// Move focus to the newest prompt on the next render.
     focus_prompt: bool,
+    /// Find in the session (⌘F), while its bar is open.
+    find: Option<find::FindBar>,
 }
 
 impl EventEmitter<ChatEvent> for ChatView {}
@@ -712,6 +737,7 @@ impl ChatView {
             _frames_subscription: frames_subscription,
             prompt_fields: Vec::new(),
             focus_prompt: false,
+            find: None,
         };
         this.start_process(cx);
         this
@@ -2753,6 +2779,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(find) = &mut self.find {
+            find.drawn.push(index);
+        }
         let Some(row) = self.rows.get(index) else {
             return div().into_any_element();
         };
@@ -3796,6 +3825,7 @@ impl Render for ChatView {
             });
             window.request_animation_frame();
         }
+        self.find_before_render(window, cx);
         self.focus_pending_dialog(window, cx);
         self.focus_new_prompt(window, cx);
         self.sync_plugin_view_focus(window, cx);
@@ -3843,6 +3873,7 @@ impl Render for ChatView {
                     .size_full(),
                 )
                 .child(Scrollbar::new("chat-scrollbar", self.list_state.clone()))
+                .children(self.render_find_bar(cx))
                 .into_any_element()
         };
 
@@ -3911,6 +3942,15 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
             .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::open_find))
+            .on_action(
+                cx.listener(|this, _: &FindNext, _, cx| this.find_step(find::Step::Next, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FindPrevious, _, cx| {
+                    this.find_step(find::Step::Previous, cx)
+                }),
+            )
             .size_full()
             .bg(colors.editor_background)
             .text_color(colors.text)

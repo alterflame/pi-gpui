@@ -31,6 +31,9 @@ menu-cut = Wytnij
 menu-copy = Kopiuj
 menu-paste = Wklej
 menu-select-all = Zaznacz wszystko
+menu-find = Znajdź…
+menu-find-next = Znajdź następne
+menu-find-previous = Znajdź poprzednie
 menu-view = Widok
 menu-left-panel = Lewy panel
 menu-right-panel = Prawy panel
@@ -512,6 +515,14 @@ search-title = Szukaj w sesjach
 search-close-search = Zamknij wyszukiwanie
 search-regex-too-big = wyrażenie regularne jest za duże
 search-untitled-session = Sesja bez nazwy
+
+## Find in the session (⌘F): a bar over the messages
+
+find-placeholder = Znajdź w tej sesji…
+find-no-matches = Brak wyników
+find-previous = Poprzednie wystąpienie
+find-next = Następne wystąpienie
+find-close = Zamknij
 
 ## The Changes panel
 

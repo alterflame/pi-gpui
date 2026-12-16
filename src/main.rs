@@ -285,6 +285,10 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::os_action(t!("menu-copy"), Copy, OsAction::Copy),
                 MenuItem::os_action(t!("menu-paste"), Paste, OsAction::Paste),
                 MenuItem::os_action(t!("menu-select-all"), SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action(t!("menu-find"), chat::FindInSession),
+                MenuItem::action(t!("menu-find-next"), chat::FindNext),
+                MenuItem::action(t!("menu-find-previous"), chat::FindPrevious),
             ],
         },
         Menu {

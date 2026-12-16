@@ -1041,6 +1041,8 @@ impl TextInput {
 
     fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
         if self.single_line {
+            // A one-line field's parent may use Shift+Enter (find: previous match).
+            cx.propagate();
             return;
         }
         self.record_undo(EditKind::Other);
