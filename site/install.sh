@@ -48,10 +48,24 @@ main() {
         archive=$PI_GPUI_ARCHIVE
     else
         need curl
-        want=${PI_GPUI_VERSION:+/v$PI_GPUI_VERSION/}
-        # Releases come newest first; take the first one with a build for this machine.
-        url=$(curl -fsSL "https://api.github.com/repos/$REPOSITORY/releases?per_page=30" |
-            grep -o "https://[^\"]*${want:-}[^\"]*-linux-$arch\.tar\.gz" | head -1)
+        # The releases feed and the download links are not GitHub's API, so
+        # its limit of 60 requests an hour per network does not apply.
+        if [ -n "${PI_GPUI_VERSION:-}" ]; then
+            versions=${PI_GPUI_VERSION#v}
+        else
+            versions=$(curl -fsSL "https://github.com/$REPOSITORY/releases.atom" |
+                grep -o 'releases/tag/v[0-9][0-9.]*' | sed 's|.*/v||' | head -5) || versions=
+        fi
+        # Releases come newest first, and the newest may still be building;
+        # take the first one with a build for this machine.
+        url=
+        for version in $versions; do
+            candidate="https://github.com/$REPOSITORY/releases/download/v$version/pi-gpui-$version-linux-$arch.tar.gz"
+            if curl -fsIL -o /dev/null --max-time 30 "$candidate"; then
+                url=$candidate
+                break
+            fi
+        done
         [ -n "$url" ] || fail "no Linux build found${PI_GPUI_VERSION:+ for version $PI_GPUI_VERSION} (or GitHub did not answer); see https://github.com/$REPOSITORY/releases"
         echo "Downloading $url"
         archive="$work/pi-gpui.tar.gz"
