@@ -4,6 +4,7 @@
 //! tree; every text block renders as one selectable text element.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
@@ -49,6 +50,20 @@ pub enum Node {
         rows: Vec<Vec<Inline>>,
         header: bool,
     },
+    /// A paragraph that holds only an image: `inline` is its alt text as a
+    /// link to `source`. `local` is set by [`resolve_images`] for a picture
+    /// that can be shown; otherwise the paragraph renders as text.
+    Image {
+        inline: Inline,
+        source: String,
+        local: Option<PathBuf>,
+    },
+}
+
+struct ImageCandidate {
+    path: String,
+    alt: String,
+    closed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,6 +84,22 @@ pub fn parse(source: &str) -> Vec<Node> {
         builder.event(event);
     }
     builder.finish()
+}
+
+/// Sets `local` on every standalone image that `resolve` finds a picture for.
+pub fn resolve_images(nodes: &mut [Node], resolve: &mut impl FnMut(&str) -> Option<PathBuf>) {
+    for node in nodes {
+        match node {
+            Node::Image { source, local, .. } => *local = resolve(source),
+            Node::Quote(children) => resolve_images(children, resolve),
+            Node::List { items, .. } => {
+                for item in items {
+                    resolve_images(&mut item.children, resolve);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 enum Frame {
@@ -94,6 +125,7 @@ struct Builder {
     strike: usize,
     links: Vec<SharedString>,
     table: Option<(Vec<Vec<Inline>>, bool)>,
+    image: Option<ImageCandidate>,
 }
 
 impl Builder {
@@ -125,6 +157,7 @@ impl Builder {
         match tag {
             Tag::Paragraph => {
                 self.flush();
+                self.image = None;
                 self.open = Some(Open::Paragraph { tight: false });
             }
             Tag::Heading { level, .. } => {
@@ -172,7 +205,23 @@ impl Builder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+            Tag::Link { dest_url, .. } => self.links.push(SharedString::from(dest_url.to_string())),
+            Tag::Image { dest_url, .. } => {
+                if matches!(self.open, Some(Open::Paragraph { .. }))
+                    && self.inline.text.is_empty()
+                    && self.inline.spans.is_empty()
+                    && self.image.is_none()
+                    && self.links.is_empty()
+                    && self.bold == 0
+                    && self.italic == 0
+                    && self.strike == 0
+                {
+                    self.image = Some(ImageCandidate {
+                        path: dest_url.to_string(),
+                        alt: String::new(),
+                        closed: false,
+                    });
+                }
                 self.links.push(SharedString::from(dest_url.to_string()))
             }
             _ => {}
@@ -225,7 +274,16 @@ impl Builder {
             TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
-            TagEnd::Link | TagEnd::Image => {
+            TagEnd::Link => {
+                self.links.pop();
+            }
+            TagEnd::Image => {
+                if let Some(image) = self.image.as_mut()
+                    && !image.closed
+                {
+                    image.alt = self.inline.text.clone();
+                    image.closed = true;
+                }
                 self.links.pop();
             }
             _ => {}
@@ -235,6 +293,9 @@ impl Builder {
     fn push_text(&mut self, text: &str, code: bool) {
         if text.is_empty() {
             return;
+        }
+        if self.image.as_ref().is_some_and(|image| image.closed) {
+            self.image = None;
         }
         if self.open.is_none() && self.table.is_none() {
             // Tight list items have text without a paragraph around it.
@@ -270,8 +331,16 @@ impl Builder {
             return;
         };
         let inline = std::mem::take(&mut self.inline);
+        let image = self.image.take();
         let node = match open {
-            Open::Paragraph { tight } => Node::Paragraph { inline, tight },
+            Open::Paragraph { tight } => match image {
+                Some(image) if image.closed && inline.text == image.alt => Node::Image {
+                    inline,
+                    source: image.path,
+                    local: None,
+                },
+                _ => Node::Paragraph { inline, tight },
+            },
             Open::Heading(level) => Node::Heading { level, inline },
             Open::Code(language) => Node::Code {
                 language,
@@ -339,16 +408,7 @@ pub fn render(
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
-    let settings = Settings::get(cx);
-    let renderer = Renderer {
-        selection,
-        cx,
-        body: settings.agent_font_size,
-        body_line: settings.agent_line_height(),
-        code: settings.buffer_font_size,
-        code_line: settings.buffer_line_height(),
-        code_font: settings.buffer_font_family.clone(),
-    };
+    let renderer = Renderer::new(selection, cx);
     let last = nodes.len().saturating_sub(1);
     v_flex()
         .w_full()
@@ -362,6 +422,32 @@ pub fn render(
             };
             renderer.node(&format!("{key}:{index}"), node, edge, window)
         }))
+        .into_any_element()
+}
+
+/// Renders `nodes[index]` alone, as a row of a virtualized document, with the
+/// same element ids and margins it has in [`render`].
+pub fn render_node(
+    key: &str,
+    nodes: &[Node],
+    index: usize,
+    selection: &Entity<TextSelection>,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let Some(node) = nodes.get(index) else {
+        return div().into_any_element();
+    };
+    let renderer = Renderer::new(selection, cx);
+    let edge = Edges {
+        first: index == 0,
+        last: index + 1 == nodes.len(),
+    };
+    div()
+        .w_full()
+        .text_size(px(renderer.body))
+        .line_height(px(renderer.body_line))
+        .child(renderer.node(&format!("{key}:{index}"), node, edge, window))
         .into_any_element()
 }
 
@@ -379,6 +465,21 @@ struct Renderer<'a> {
     code: f32,
     code_line: f32,
     code_font: SharedString,
+}
+
+impl<'a> Renderer<'a> {
+    fn new(selection: &'a Entity<TextSelection>, cx: &'a App) -> Self {
+        let settings = Settings::get(cx);
+        Self {
+            selection,
+            cx,
+            body: settings.agent_font_size,
+            body_line: settings.agent_line_height(),
+            code: settings.buffer_font_size,
+            code_line: settings.buffer_line_height(),
+            code_font: settings.buffer_font_family.clone(),
+        }
+    }
 }
 
 impl Renderer<'_> {
@@ -458,6 +559,28 @@ impl Renderer<'_> {
                 }))
                 .into_any_element(),
             Node::Table { rows, header } => self.table(key, rows, *header, edges, window),
+            Node::Image { inline, local, .. } => match local {
+                Some(local) => div()
+                    .mt(top(PARAGRAPH_SPACING))
+                    .mb(bottom(PARAGRAPH_SPACING))
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        gpui::img(local.clone())
+                            .max_w_full()
+                            .max_h(px(480.))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .rounded(px(6.)),
+                    )
+                    .into_any_element(),
+                // Not a picture shown here: the alt text links to it, as in
+                // answers.
+                None => div()
+                    .mb(bottom(PARAGRAPH_SPACING))
+                    .child(self.text(key.to_string(), inline))
+                    .into_any_element(),
+            },
         }
     }
 
@@ -839,6 +962,8 @@ fn text_width(text: &str, family: Option<&SharedString>, size: f32, window: &mut
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn text_of(node: &Node) -> &str {
@@ -910,6 +1035,53 @@ mod tests {
         assert_eq!(narrowest_column(px(900.), px(20.), 14.), px(70.));
         // A long URL does not hold its column wide.
         assert_eq!(narrowest_column(px(900.), px(600.), 14.), px(224.));
+    }
+
+    #[test]
+    fn standalone_image_is_its_own_node() {
+        let mut nodes = parse("![A cat](cat.png)\n\n> ![A dog](dog.png)");
+        let Node::Image {
+            inline,
+            source,
+            local,
+        } = &nodes[0]
+        else {
+            panic!("expected an image, got {:?}", nodes[0]);
+        };
+        assert_eq!(inline.text, "A cat");
+        assert_eq!(
+            inline.spans[0].1.link.as_ref().map(|link| link.as_ref()),
+            Some("cat.png")
+        );
+        assert_eq!(source, "cat.png");
+        assert_eq!(*local, None);
+
+        resolve_images(&mut nodes, &mut |source| {
+            (source == "dog.png").then(|| PathBuf::from("/pictures/dog.png"))
+        });
+        assert!(matches!(&nodes[0], Node::Image { local: None, .. }));
+        let Node::Quote(children) = &nodes[1] else {
+            panic!("expected a quote, got {:?}", nodes[1]);
+        };
+        assert!(matches!(
+            &children[0],
+            Node::Image { local: Some(local), .. } if local == Path::new("/pictures/dog.png")
+        ));
+    }
+
+    #[test]
+    fn inline_image_stays_part_of_its_paragraph() {
+        let nodes = parse("Look ![A cat](cat.png) here.");
+        let Node::Paragraph { inline, .. } = &nodes[0] else {
+            panic!("expected a paragraph, got {:?}", nodes[0]);
+        };
+        assert_eq!(inline.text, "Look A cat here.");
+        assert_eq!(inline.spans.len(), 1);
+        assert_eq!(
+            inline.spans[0].1.link.as_ref().map(|link| link.as_ref()),
+            Some("cat.png")
+        );
+        assert_eq!(&inline.text[inline.spans[0].0.clone()], "A cat");
     }
 
     #[test]
