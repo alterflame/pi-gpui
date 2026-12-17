@@ -3,16 +3,20 @@
 //! Zed's `markdown` crate). The source is parsed once per change into a small
 //! tree; every text block renders as one selectable text element.
 
+mod clipboard;
+
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
-    GlobalElementId, Hsla, LayoutId, Pixels, ScrollHandle, SharedString, TextRun, Window, div, px,
+    GlobalElementId, Hsla, LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun,
+    Window, anchored, deferred, div, px,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::selectable::{SelectableText, SpanStyle, TextSelection};
+use crate::selectable::{SelectableText, SelectionGroup, SpanStyle, TextSelection};
 use crate::settings::Settings;
 use crate::ui::prelude::*;
 
@@ -73,14 +77,38 @@ pub struct Item {
     pub children: Vec<Node>,
 }
 
+const PARSER_OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
+/// A parsed message and the plain text of its blocks, one line break after
+/// each, which a selection across the blocks indexes into.
+#[derive(Clone)]
+pub struct Document {
+    nodes: Rc<[Node]>,
+    pub text: SharedString,
+}
+
+impl Document {
+    pub fn new(source: &str) -> Self {
+        let (nodes, text) = build(source);
+        Self {
+            nodes: nodes.into(),
+            text: text.into(),
+        }
+    }
+}
+
 pub fn parse(source: &str) -> Vec<Node> {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    build(source).0
+}
+
+fn build(source: &str) -> (Vec<Node>, String) {
     let mut builder = Builder {
         stack: vec![Frame::Root(Vec::new())],
         ..Builder::default()
     };
-    for event in Parser::new_ext(source, options) {
+    for event in Parser::new_ext(source, PARSER_OPTIONS) {
         builder.event(event);
     }
     builder.finish()
@@ -123,7 +151,8 @@ struct Builder {
     bold: usize,
     italic: usize,
     strike: usize,
-    links: Vec<SharedString>,
+    links: Vec<(usize, SharedString)>,
+    text: String,
     table: Option<(Vec<Vec<Inline>>, bool)>,
     image: Option<ImageCandidate>,
 }
@@ -205,7 +234,9 @@ impl Builder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Link { dest_url, .. } => self.links.push(SharedString::from(dest_url.to_string())),
+            Tag::Link { dest_url, .. } => self
+                .links
+                .push((self.inline.text.len(), dest_url.to_string().into())),
             Tag::Image { dest_url, .. } => {
                 if matches!(self.open, Some(Open::Paragraph { .. }))
                     && self.inline.text.is_empty()
@@ -222,7 +253,8 @@ impl Builder {
                         closed: false,
                     });
                 }
-                self.links.push(SharedString::from(dest_url.to_string()))
+                self.links
+                    .push((self.inline.text.len(), dest_url.to_string().into()))
             }
             _ => {}
         }
@@ -351,6 +383,31 @@ impl Builder {
     }
 
     fn push_node(&mut self, node: Node) {
+        // One separator per selectable element, in the order it will render.
+        match &node {
+            Node::Paragraph { inline, .. }
+            | Node::Heading { inline, .. }
+            | Node::Image { inline, .. } => {
+                self.text.push_str(&inline.text);
+                self.text.push('\n');
+            }
+            Node::Code { text, .. } => {
+                self.text.push_str(text);
+                self.text.push('\n');
+            }
+            Node::Table { rows, .. } => {
+                let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+                for row in rows {
+                    for column in 0..columns {
+                        if let Some(cell) = row.get(column) {
+                            self.text.push_str(&cell.text);
+                        }
+                        self.text.push('\n');
+                    }
+                }
+            }
+            Node::Rule | Node::Quote(_) | Node::List { .. } => {}
+        }
         match self.stack.last_mut() {
             Some(Frame::Root(children) | Frame::Quote(children)) => children.push(node),
             Some(Frame::Item(item)) => item.children.push(node),
@@ -360,7 +417,7 @@ impl Builder {
     }
 
     /// Closes whatever is still open: a streaming answer often ends mid-block.
-    fn finish(mut self) -> Vec<Node> {
+    fn finish(mut self) -> (Vec<Node>, String) {
         self.flush();
         if let Some((rows, header)) = self.table.take() {
             self.push_node(Node::Table { rows, header });
@@ -377,10 +434,11 @@ impl Builder {
                 _ => {}
             }
         }
-        match self.stack.pop() {
+        let nodes = match self.stack.pop() {
             Some(Frame::Root(children)) => children,
             _ => Vec::new(),
-        }
+        };
+        (nodes, self.text)
     }
 }
 
@@ -403,14 +461,16 @@ const PARAGRAPH_SPACING: f32 = 8.;
 /// identifies text blocks for selection and element ids.
 pub fn render(
     key: &str,
-    nodes: &[Node],
+    document: Document,
     selection: &Entity<TextSelection>,
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
-    let renderer = Renderer::new(selection, cx);
+    let Document { nodes, text } = document;
+    let group = Rc::new(SelectionGroup::new(key, text));
+    let renderer = Renderer::new(selection, Some(group.clone()), cx);
     let last = nodes.len().saturating_sub(1);
-    v_flex()
+    let body = v_flex()
         .w_full()
         .text_size(px(renderer.body))
         .line_height(px(renderer.body_line))
@@ -421,8 +481,74 @@ pub fn render(
                 last: index == last,
             };
             renderer.node(&format!("{key}:{index}"), node, edge, window)
-        }))
-        .into_any_element()
+        }));
+    let selection = selection.clone();
+    let state = selection.read(cx);
+    let menu = state.markdown_menu().and_then(|position| {
+        let range = state.markdown_range(&group)?;
+        let colors = &cx.theme().colors;
+        let dismiss = selection.clone();
+        let copy = selection.clone();
+        // Looks like the other context menus in the app.
+        let item = h_flex()
+            .id("copy-markdown")
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(8.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.element_hover))
+            .child(
+                Icon::new(IconName::Copy)
+                    .size(IconSize::XSmall)
+                    .color(Color::Default),
+            )
+            .child(Label::new(t!("chat-copy-as-markdown")).size(LabelSize::Small))
+            .on_click(move |_, _, cx| {
+                if let Some(markdown) = clipboard::selected_markdown(&nodes, range.clone()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
+                }
+                copy.update(cx, |selection, cx| {
+                    selection.dismiss_markdown_menu(cx);
+                });
+            });
+        Some(
+            deferred(
+                anchored().position(position).child(
+                    v_flex()
+                        .id("markdown-selection-menu")
+                        .p(px(4.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.elevated_surface_background)
+                        .shadow_lg()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(move |_, _, cx| {
+                            dismiss.update(cx, |selection, cx| {
+                                selection.dismiss_markdown_menu(cx);
+                            });
+                        })
+                        .child(item),
+                ),
+            )
+            .with_priority(1),
+        )
+    });
+    body.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+        if let Some(range) = selection.read(cx).markdown_range(&group)
+            && let Some(offset) = group.offset_for_position(event.position)
+            && (range.start..=range.end).contains(&offset)
+        {
+            selection.update(cx, |selection, cx| {
+                selection.show_markdown_menu(event.position, cx)
+            });
+            cx.stop_propagation();
+        }
+    })
+    .children(menu)
+    .into_any_element()
 }
 
 /// Renders `nodes[index]` alone, as a row of a virtualized document, with the
@@ -438,7 +564,8 @@ pub fn render_node(
     let Some(node) = nodes.get(index) else {
         return div().into_any_element();
     };
-    let renderer = Renderer::new(selection, cx);
+    // A row of a virtualized document: selection stays within one block.
+    let renderer = Renderer::new(selection, None, cx);
     let edge = Edges {
         first: index == 0,
         last: index + 1 == nodes.len(),
@@ -459,6 +586,8 @@ struct Edges {
 
 struct Renderer<'a> {
     selection: &'a Entity<TextSelection>,
+    /// Lets a selection span the blocks of one message.
+    group: Option<Rc<SelectionGroup>>,
     cx: &'a App,
     body: f32,
     body_line: f32,
@@ -468,10 +597,15 @@ struct Renderer<'a> {
 }
 
 impl<'a> Renderer<'a> {
-    fn new(selection: &'a Entity<TextSelection>, cx: &'a App) -> Self {
+    fn new(
+        selection: &'a Entity<TextSelection>,
+        group: Option<Rc<SelectionGroup>>,
+        cx: &'a App,
+    ) -> Self {
         let settings = Settings::get(cx);
         Self {
             selection,
+            group,
             cx,
             body: settings.agent_font_size,
             body_line: settings.agent_line_height(),
@@ -487,6 +621,13 @@ impl Renderer<'_> {
         SelectableText::new(key, inline.text.clone(), self.selection)
             .spans(inline.spans.clone())
             .text_size(px(self.body), px(self.body_line))
+    }
+
+    fn in_group(&self, text: SelectableText) -> SelectableText {
+        match &self.group {
+            Some(group) => text.in_group(group),
+            None => text,
+        }
     }
 
     fn children(&self, key: &str, nodes: &[Node], window: &mut Window) -> Vec<AnyElement> {
@@ -506,7 +647,7 @@ impl Renderer<'_> {
         match node {
             Node::Paragraph { inline, tight } => div()
                 .when(!tight, |this| this.mb(bottom(PARAGRAPH_SPACING)))
-                .child(self.text(key.to_string(), inline))
+                .child(self.in_group(self.text(key.to_string(), inline)))
                 .into_any_element(),
             Node::Heading { level, inline } => {
                 // Zed's agent heading sizes: 1.15, 1.1, 1.05, 1, 0.95, 0.875 of the body.
@@ -516,7 +657,7 @@ impl Renderer<'_> {
                     .mt(top(if *level == 1 { 16. } else { 24. }))
                     .mb(bottom(8.))
                     .child(
-                        self.text(key.to_string(), inline)
+                        self.in_group(self.text(key.to_string(), inline))
                             .text_size(px(size), px(self.body_line.max(size * 1.3))),
                     )
                     .into_any_element()
@@ -578,7 +719,7 @@ impl Renderer<'_> {
                 // answers.
                 None => div()
                     .mb(bottom(PARAGRAPH_SPACING))
-                    .child(self.text(key.to_string(), inline))
+                    .child(self.in_group(self.text(key.to_string(), inline)))
                     .into_any_element(),
             },
         }
@@ -618,11 +759,15 @@ impl Renderer<'_> {
             .flex()
             .overflow_x_scroll()
             .child(
-                SelectableText::new(key.to_string(), text.to_string(), self.selection)
-                    .spans(spans)
-                    .text_size(px(self.code), px(self.code_line))
-                    .font_family(self.code_font.clone())
-                    .no_wrap(),
+                self.in_group(SelectableText::new(
+                    key.to_string(),
+                    text.to_string(),
+                    self.selection,
+                ))
+                .spans(spans)
+                .text_size(px(self.code), px(self.code_line))
+                .font_family(self.code_font.clone())
+                .no_wrap(),
             );
         // Vertical wheel scrolling must keep moving the transcript.
         scroller.style().restrict_scroll_to_axis = Some(true);
@@ -789,14 +934,14 @@ impl Renderer<'_> {
                         let (natural, narrowest) = widths[column];
                         // Every row shrinks its cells by the same rule, so
                         // the columns line up without measuring the table.
-                        div()
+                        v_flex()
                             .flex_basis(natural)
                             .flex_shrink()
                             .min_w(narrowest)
                             .px(px(CELL_PADDING))
                             .py(px(2.))
                             .when(column > 0, |this| this.border_l_1().border_color(border))
-                            .child(cell_text(row_index, column, &cell))
+                            .child(self.in_group(cell_text(row_index, column, &cell)))
                     }))
             }));
 
@@ -991,9 +1136,18 @@ mod tests {
         assert!(inline.spans[0].1.bold);
         assert!(inline.spans[2].1.code);
         assert_eq!(
-            inline.spans[3].1.link.as_ref().map(|url| url.as_ref()),
+            inline.spans[3].1.link.as_ref().map(|(_, url)| url.as_ref()),
             Some("https://x.dev")
         );
+    }
+
+    #[test]
+    fn document_offsets_follow_rendered_blocks() {
+        let doc =
+            Document::new("# Title\n\n> - one\n> - two\n\n```rs\ncode\n```\n\n|a|b|\n|-|-|\n|x||");
+        assert_eq!(doc.text.as_ref(), "Title\none\ntwo\ncode\na\nb\nx\n\n");
+        let doc = Document::new("![A cat](cat.png)\n\nText");
+        assert_eq!(doc.text.as_ref(), "A cat\nText\n");
     }
 
     #[test]
@@ -1050,7 +1204,11 @@ mod tests {
         };
         assert_eq!(inline.text, "A cat");
         assert_eq!(
-            inline.spans[0].1.link.as_ref().map(|link| link.as_ref()),
+            inline.spans[0]
+                .1
+                .link
+                .as_ref()
+                .map(|(_, link)| link.as_ref()),
             Some("cat.png")
         );
         assert_eq!(source, "cat.png");
@@ -1078,7 +1236,11 @@ mod tests {
         assert_eq!(inline.text, "Look A cat here.");
         assert_eq!(inline.spans.len(), 1);
         assert_eq!(
-            inline.spans[0].1.link.as_ref().map(|link| link.as_ref()),
+            inline.spans[0]
+                .1
+                .link
+                .as_ref()
+                .map(|(_, link)| link.as_ref()),
             Some("cat.png")
         );
         assert_eq!(&inline.text[inline.spans[0].0.clone()], "A cat");
