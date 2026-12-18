@@ -5542,8 +5542,10 @@ impl HubView {
             // they take the mouse press before the system sees it. Occluding
             // stops the press from reaching the root container's `track_focus`,
             // whose `prevent_default` would otherwise cause gpui to swallow
-            // `WM_NCLBUTTONDOWN` before Windows starts dragging.
-            .occlude()
+            // `WM_NCLBUTTONDOWN` before Windows starts dragging. Only on
+            // Windows: elsewhere a click here still moves focus to the hub,
+            // and on Linux the frame's corner resize areas reach into the bar.
+            .when(cfg!(target_os = "windows"), |this| this.occlude())
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
